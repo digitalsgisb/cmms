@@ -2,7 +2,7 @@ import { ArrowLeft, CalendarDays, Factory, Send, UserRound } from "lucide-react"
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import type { MasterData, ShiftGroup, WorkOrder, WorkOrderDepartment, WorkOrderType } from "@sugi-cmms/shared";
-import { requesterCreationBlockers, workOrderDepartmentForUser, workOrderDepartments, workOrderFormRulesForDepartment, workOrderTypeLabels } from "@sugi-cmms/shared";
+import { requesterVerificationReminders, workOrderDepartmentForUser, workOrderDepartments, workOrderFormRulesForDepartment, workOrderTypeLabels } from "@sugi-cmms/shared";
 import { api } from "../api/client";
 import { SearchableSelect } from "../components/SearchableSelect";
 import { MultiPhotoPicker } from "../components/MultiPhotoPicker";
@@ -72,8 +72,8 @@ export function CreateWorkOrderPage() {
     }
     return () => { cancelled = true; };
   }, [currentUser?.id]);
-  const creationBlockers = currentUser?.role === "requester"
-    ? requesterCreationBlockers(currentUser, verificationOrders, { responsibleDepartment: form.responsibleDepartment, sectionId: form.sectionId || null, location: form.customSection }, masterData.sections) : [];
+  const verificationReminders = currentUser?.role === "requester"
+    ? requesterVerificationReminders(currentUser, verificationOrders, { responsibleDepartment: form.responsibleDepartment, sectionId: form.sectionId || null, location: form.customSection }, masterData.sections) : [];
   const checkingVerification = currentUser?.role === "requester" && !verificationReady;
 
   useEffect(() => {
@@ -124,7 +124,7 @@ export function CreateWorkOrderPage() {
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!currentUser || submitting || !masterReady || (!createdOrderId && (checkingVerification || creationBlockers.length > 0))) {
+    if (!currentUser || submitting || !masterReady) {
       return;
     }
 
@@ -196,7 +196,9 @@ export function CreateWorkOrderPage() {
         </Link>
       </div>
 
-      {!createdOrderId && creationBlockers.length > 0 ? <RequesterCreationWarning count={creationBlockers.length} /> : !createdOrderId && checkingVerification ? <p role="status">{verificationError || "Checking for work orders awaiting verification..."}</p> : <form className="form-panel" onSubmit={handleSubmit} aria-busy={submitting}>
+      {!createdOrderId && verificationReminders.length > 0 ? <RequesterCreationWarning count={verificationReminders.length} /> : null}
+      {!createdOrderId && checkingVerification ? <p role="status">{verificationError || "Checking for work orders awaiting verification..."}</p> : null}
+      <form className="form-panel" onSubmit={handleSubmit} aria-busy={submitting}>
         <p className="ux-form-help">Describe the issue and where it happened. At least one before photo is required to submit a work order.</p>
         <fieldset className="ux-form-fields" disabled={submitting || Boolean(createdOrderId)}>
         <div className="form-grid two-columns">
@@ -341,7 +343,7 @@ export function CreateWorkOrderPage() {
             {submitting ? "Submitting..." : createdOrderId ? "Retry photo upload" : "Create work order"}
           </button>
         </div>
-      </form>}
+      </form>
     </section>
   );
 }

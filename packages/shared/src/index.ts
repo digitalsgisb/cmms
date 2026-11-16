@@ -110,7 +110,7 @@ export function requesterCanVerifyWorkOrder(
       workOrderDepartmentForUser(requester.department) === workOrder.responsibleDepartment);
 }
 
-export function requesterCreationBlockers(
+export function requesterVerificationReminders(
   requester: Pick<User, "id" | "role" | "department">,
   orders: WorkOrder[],
   target: Pick<WorkOrder, "responsibleDepartment" | "sectionId" | "location">,

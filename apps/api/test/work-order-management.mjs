@@ -342,9 +342,9 @@ assert.deepEqual(resolvedFairTimingOrder.supportingTechnicianIds, []);
 assert.deepEqual(inPlant(() => m.getWorkOrderDetail(fairTimingOrder.id)).supportingTechnicians, []);
 assert(resolvedFairTimingOrder.maintenanceStartedAt);
 assert(resolvedFairTimingOrder.resolvedAt);
-assert.throws(() => createOrder("Blocked pending verification"), /New work order blocked:.*awaiting your verification/i);
-assert.throws(() => createOrder("Blocked project", "project"), /New work order blocked/i);
-assert.throws(() => createOrder("Blocked kaizen", "kaizen"), /New work order blocked/i);
+assert(createOrder("Allowed with pending pending verification").id);
+assert(createOrder("Allowed with pending project", "project").id);
+assert(createOrder("Allowed with pending kaizen", "kaizen").id);
 // A colleague can still raise a request while this account has a resolved job.
 assert(inPlant(() => m.createWorkOrder({ ...namedInput, requesterId: sheColleague.id })).id);
 assert(inPlant(() => m.listNotifications(executive.id)).some((item) => item.workOrderId === fairTimingOrder.id && /ready for verification/i.test(item.title)));
@@ -491,14 +491,13 @@ assert(inPlant(() => m.listArchivedWorkOrders(admin.id)).some(order => order.id 
 const archivedAirLeak = inPlant(() => m.upsertAppSheetAirLeak({ airLeakId: "ALD-TEST-001", date: "2026-09-18", section: "Luggage Mat", machine: "Ignored", issuedBy: "Tester", issue: "Do not resurrect" }));
 assert.equal(archivedAirLeak.status, "Archived");
 assert.throws(() => inPlant(() => m.getWorkOrder(airLeak.workOrderId)), /not found/i);
-// Clear every pending decision before allowing another request; returning a
-// failed repair also completes the requester's verification decision.
+// Pending verification remains actionable but never prevents new requests.
 const pendingOne = createOrder("Verification queue one");
 const pendingTwo = createOrder("Verification queue two");
 inPlant(() => m.db.prepare("UPDATE work_orders SET status = 'resolved' WHERE id IN (?, ?)").run(pendingOne.id, pendingTwo.id));
-assert.throws(() => createOrder("Two pending"), /2 resolved work orders/i);
+assert(createOrder("Allowed with two pending").id);
 inPlant(() => m.updateWorkOrderStatus(pendingOne.id, { actorId: requester.id, status: "closed", note: "Repair checked" }));
-assert.throws(() => createOrder("One still pending"), /1 resolved work order/i);
+assert(createOrder("Allowed with one still pending").id);
 inPlant(() => m.updateWorkOrderStatus(pendingTwo.id, { actorId: requester.id, status: "returned", note: "Issue persists" }));
 assert(createOrder("All decisions complete").id);
 // Guest submissions share a system identity, so one guest's pending repair
@@ -507,22 +506,21 @@ const guestInput = { ...namedInput, requesterId: m.publicRequesterIdForUploads()
 const guestPending = inPlant(() => m.createWorkOrder(guestInput));
 inPlant(() => m.db.prepare("UPDATE work_orders SET status = 'resolved' WHERE id = ?").run(guestPending.id));
 assert(inPlant(() => m.createWorkOrder(guestInput)).id);
-// Production verification gates apply to the chosen section, including work
-// raised by other accounts in the department.
+// Both Production sections permit requests while repairs await verification.
 const scopeRequester = createUser("requester", "section-scope");
 const conversionSection = masterData.sections.find((item) => item.name === "Conversion");
 const rollSection = masterData.sections.find((item) => item.name === "Roll Making");
 const sectionOrder = (sectionId, requesterId = scopeRequester.id) => inPlant(() => m.createWorkOrder({ ...namedInput, requesterId, sectionId, responsibleDepartment: "Production" }));
 const conversionPending = sectionOrder(conversionSection.id);
 inPlant(() => m.db.prepare("UPDATE work_orders SET status = 'resolved' WHERE id = ?").run(conversionPending.id));
-assert.throws(() => sectionOrder(conversionSection.id), /New work order blocked/i);
-assert.throws(() => sectionOrder(conversionSection.id, requester.id), /New work order blocked/i);
+assert(sectionOrder(conversionSection.id).id);
+assert(sectionOrder(conversionSection.id, requester.id).id);
 const rollPending = sectionOrder(rollSection.id);
 inPlant(() => m.db.prepare("UPDATE work_orders SET status = 'resolved' WHERE id = ?").run(rollPending.id));
-assert.throws(() => sectionOrder(rollSection.id), /New work order blocked/i);
+assert(sectionOrder(rollSection.id).id);
 inPlant(() => m.updateWorkOrderStatus(conversionPending.id, { actorId: scopeRequester.id, status: "closed", note: "Conversion checked" }));
 assert(sectionOrder(conversionSection.id).id);
-assert.throws(() => sectionOrder(rollSection.id), /New work order blocked/i);
+assert(sectionOrder(rollSection.id).id);
 inPlant(() => m.updateWorkOrderStatus(rollPending.id, { actorId: scopeRequester.id, status: "returned", note: "Roll Making issue persists" }));
 assert(sectionOrder(rollSection.id).id);
 m.db.close();

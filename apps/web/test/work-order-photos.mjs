@@ -70,7 +70,7 @@ function load(relativePath, { overrides = {}, currentUser = user, api = {}, onNa
 }
 
 for (const route of ["account", "staff"]) {
-  test(`${route} creation waits for account verification and links to Verify`, () => {
+  test(`${route} creation shows an optional verification reminder`, () => {
     const staff = route === "staff";
     const pending = { id: "pending", requesterId: user.id, responsibleDepartment: "SHE", status: "resolved" };
     const env = load(staff ? "../src/pages/CreateWorkOrderPage.tsx" : "../src/pages/PublicRequesterPage.tsx", {
@@ -80,9 +80,8 @@ for (const route of ["account", "staff"]) {
     const render = () => env.render(staff ? "CreateWorkOrderPage" : "PublicRequesterPage");
     let page = render();
     const warning = find(page, (node) => node.props.count === 1);
-    assert.ok(warning, "Own resolved work blocks creation, even for a different department");
-    assert.equal(find(page, (node) => node.type === "form" || Boolean(node.props.issueFiles)), undefined);
-    assert.equal(find(page, (node) => node.props.className?.includes("requester-category-gate")), undefined);
+    assert.ok(warning, "Own resolved work shows a reminder");
+    assert.ok(find(page, (node) => staff ? node.type === "form" : node.props.className?.includes("requester-category-gate")), "New request remains available");
     if (!staff) {
       warning.props.onVerify();
       assert.equal(env.states[4], "verify");
@@ -97,15 +96,15 @@ for (const route of ["account", "staff"]) {
   });
 }
 
-test("requester creation stays unavailable until pending verification has been checked", () => {
+test("requester can start a request while verification reminders load", () => {
   const env = load("../src/pages/PublicRequesterPage.tsx", { overrides: { 29: null } });
   const page = env.render("PublicRequesterPage");
   assert.ok(find(page, (node) => node.props.role === "status"));
-  assert.equal(find(page, (node) => node.props.className?.includes("requester-category-gate")), undefined);
+  assert.ok(find(page, (node) => node.props.className?.includes("requester-category-gate")));
 });
 
 for (const blockedSection of ["conversion", "roll-making"]) {
-  test(`Production starts with sections and routes pending ${blockedSection} repairs to Verify`, () => {
+  test(`Production allows ${blockedSection} requests with a verification reminder`, () => {
     const sections = [{ id: "cv", name: "Conversion", department: "Production", active: true }, { id: "rm", name: "Roll Making", department: "Production", active: true }];
     const blockedId = blockedSection === "conversion" ? "cv" : "rm";
     const otherSection = blockedSection === "conversion" ? "roll-making" : "conversion";
@@ -120,12 +119,10 @@ for (const blockedSection of ["conversion", "roll-making"]) {
     assert.equal(find(page, node => node.props.id === "requester-category-title"), undefined, "Department gate is skipped");
     find(page, node => node.props["data-production-section"] === blockedSection).props.onClick();
     page = render();
-    assert.equal(env.states[4], "verify");
-    assert.equal(env.states[32], blockedSection);
-    assert.match(env.states[12], /verification/);
-    assert.ok(find(page, node => node.props.role === "alert"));
-    assert.equal(find(page, node => node.props.notes)?.props.workOrders.length, 1);
-    env.states[4] = "new";
+    assert.equal(env.states[4], "new");
+    assert.ok(find(page, node => node.props.count === 1));
+    assert.ok(find(page, node => node.props.id === "requester-category-title"));
+    env.states[31] = "all";
     find(render(), node => node.props["data-production-section"] === otherSection).props.onClick();
     assert.equal(env.states[31], otherSection);
     assert.equal(env.states[5], "Production");
@@ -149,12 +146,13 @@ for (const type of ["maintenance", "project", "kaizen", "office"]) {
       const values = { ...formValues, type, responsibleDepartment: "Production", workDate: "2026-10-20", shiftGroup: "A" };
       const env = load(staff ? "../src/pages/CreateWorkOrderPage.tsx" : "../src/pages/PublicRequesterPage.tsx", {
         currentUser: route === "guest" ? null : user, api,
-        overrides: staff ? { 1: values, 2: true } : { 5: "Production", 7: type, 9: values }
+        overrides: staff ? { 1: values, 2: true, 8: [{ requesterId: user.id, responsibleDepartment: "Production", status: "resolved", location: "Section" }] } : { 1: [{ requesterId: user.id, responsibleDepartment: "Production", status: "resolved", location: "Section" }], 5: "Production", 7: type, 9: values, 31: "conversion" }
       });
       const submit = () => {
         const page = env.render(staff ? "CreateWorkOrderPage" : "PublicRequesterPage");
         const form = find(page, (node) => staff ? node.type === "form" : Boolean(node.props.onSubmit && node.props.issueFiles));
         assert.ok(form, "Submission form is rendered");
+        if (route !== "guest") assert.ok(find(page, node => node.props.count === 1), "Pending verification warning accompanies the enabled form");
         return form.props.onSubmit({ preventDefault() {} });
       };
       await submit();
