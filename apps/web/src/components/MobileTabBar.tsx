@@ -1,6 +1,6 @@
 import { LockKeyhole, type LucideIcon } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { NavLink } from "react-router-dom";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import type { BarPresence } from "../hooks/useScrollCollapse";
 
 export interface MobileTabItem {
@@ -28,23 +28,46 @@ interface MobileTabBarProps {
 }
 
 /**
- * Floating liquid-glass tab bar. A glass lens glides to the selected tab
- * (its leading edge moves first so it stretches slightly), and the bar
- * shrinks to icons while the page scrolls down. It never leaves the screen.
+ * Floating liquid-glass tab bar. A glass lens slides to the selected tab,
+ * and the bar shrinks to icons while the page scrolls down. It never leaves
+ * the screen.
  */
 export function MobileTabBar({ items, label, presence, onExpand: expand, className = "", tabClassName = "" }: MobileTabBarProps) {
+  const navigate = useNavigate();
+  const location = useLocation();
   const activeIndex = items.findIndex((item) => item.active);
   const previousIndex = useRef(activeIndex);
-  const [direction, setDirection] = useState<"left" | "right">("right");
+  // The tab just tapped, shown as selected before its page has rendered.
+  const [pendingIndex, setPendingIndex] = useState<number | null>(null);
 
+  // With no tab active, the (hidden) lens stays where it last was.
   useEffect(() => {
-    if (activeIndex >= 0 && previousIndex.current >= 0 && activeIndex !== previousIndex.current) {
-      setDirection(activeIndex > previousIndex.current ? "right" : "left");
-    }
     if (activeIndex >= 0) previousIndex.current = activeIndex;
-  }, [activeIndex]);
+    setPendingIndex(null);
+  }, [activeIndex, location.key]);
 
-  const indicatorIndex = activeIndex >= 0 ? activeIndex : Math.max(previousIndex.current, 0);
+  const selectedIndex = pendingIndex ?? activeIndex;
+  const indicatorIndex = selectedIndex >= 0 ? selectedIndex : Math.max(previousIndex.current, 0);
+
+  // Rendering the next page blocks the main thread, and a transition cannot
+  // start until a frame is painted. So move the lens first, let one frame
+  // paint (handing its slide to the compositor, which keeps it smooth while
+  // the page renders), and only then navigate. The timeout caps the wait.
+  function openTab(event: MouseEvent<HTMLAnchorElement>, index: number, to: string, onSelect?: () => void) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onSelect?.();
+    setPendingIndex(index);
+    const replace = location.pathname === to;
+    let done = false;
+    const go = () => {
+      if (done) return;
+      done = true;
+      navigate(to, { replace });
+    };
+    requestAnimationFrame(() => window.setTimeout(go, 0));
+    window.setTimeout(go, 60);
+  }
   const style = { "--tab-count": items.length, "--tab-index": indicatorIndex } as CSSProperties;
 
   return (
@@ -52,7 +75,6 @@ export function MobileTabBar({ items, label, presence, onExpand: expand, classNa
       className={`glass-tabbar ${className}`}
       aria-label={label}
       data-presence={presence}
-      data-direction={direction}
       style={style}
       // Tapping the shrunk bar grows it (and the tapped tab still opens).
       onPointerDown={expand}
@@ -62,10 +84,10 @@ export function MobileTabBar({ items, label, presence, onExpand: expand, classNa
         if (event.target.matches(":focus-visible")) expand();
       }}
     >
-      <span className={`glass-tabbar-indicator ${activeIndex >= 0 ? "" : "is-idle"}`} aria-hidden="true" />
-      {items.map((item) => {
+      <span className={`glass-tabbar-indicator ${selectedIndex >= 0 ? "" : "is-idle"}`} aria-hidden="true" />
+      {items.map((item, index) => {
         const Icon = item.icon;
-        const classes = `glass-tab ${tabClassName} ${item.active ? "active" : ""}`;
+        const classes = `glass-tab ${tabClassName} ${index === selectedIndex ? "active" : ""}`;
         const content = (
           <>
             <Icon className="glass-tab-icon" size={20} aria-hidden="true" />
@@ -106,7 +128,7 @@ export function MobileTabBar({ items, label, presence, onExpand: expand, classNa
             className={() => classes}
             aria-label={item.ariaLabel}
             aria-current={item.active ? "page" : undefined}
-            onClick={item.onSelect}
+            onClick={(event) => openTab(event, index, item.to!, item.onSelect)}
           >
             {content}
           </NavLink>
