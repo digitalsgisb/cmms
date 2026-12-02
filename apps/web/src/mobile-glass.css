@@ -73,16 +73,17 @@
     --tabbar-width: min(calc(var(--tab-count) * 54px + 12px), 100% - 24px);
   }
 
-  /* ---- The gliding glass lens ------------------------------------------ */
+  /* ---- The gliding glass lens ------------------------------------------
+     One tab wide; moves with a single translate so the phone's compositor
+     slides it without re-running layout. translateX(100%) is one cell. ---- */
   .glass-tabbar-indicator {
     display: block;
-    --cell: calc((100% - 2 * var(--tabbar-pad) - (var(--tab-count) - 1) * var(--tabbar-gap)) / var(--tab-count));
     position: absolute;
     z-index: 0;
     top: var(--tabbar-pad);
     bottom: var(--tabbar-pad);
-    left: calc(var(--tabbar-pad) + var(--tab-index) * (var(--cell) + var(--tabbar-gap)));
-    right: calc(var(--tabbar-pad) + (var(--tab-count) - 1 - var(--tab-index)) * (var(--cell) + var(--tabbar-gap)));
+    left: var(--tabbar-pad);
+    width: calc((100% - 2 * var(--tabbar-pad) - (var(--tab-count) - 1) * var(--tabbar-gap)) / var(--tab-count));
     border-radius: var(--radius-pill);
     background: linear-gradient(180deg, oklch(100% 0 0 / .92), oklch(97.5% .006 20 / .8));
     box-shadow:
@@ -91,17 +92,11 @@
       inset 0 -1px 2px oklch(40% .03 20 / .06),
       0 6px 14px -6px oklch(28% .05 20 / .28);
     pointer-events: none;
+    transform: translate3d(calc(var(--tab-index) * (100% + var(--tabbar-gap))), 0, 0);
     transition:
-      right var(--motion-glide) var(--ease-in-out),
-      left var(--motion-glide) var(--ease-in-out) 40ms,
+      transform var(--motion-glide) var(--ease-in-out),
       opacity var(--motion-normal) var(--ease-in-out-soft);
-  }
-  /* Leading edge moves first, trailing edge catches up: the pill stretches. */
-  .glass-tabbar[data-direction="left"] .glass-tabbar-indicator {
-    transition:
-      left var(--motion-glide) var(--ease-in-out),
-      right var(--motion-glide) var(--ease-in-out) 40ms,
-      opacity var(--motion-normal) var(--ease-in-out-soft);
+    will-change: transform;
   }
   .glass-tabbar-indicator.is-idle { opacity: 0; }
 
