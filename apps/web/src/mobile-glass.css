@@ -7,6 +7,14 @@
 .glass-tabbar-indicator { display: none; }
 
 @media (max-width: 820px) {
+  /* Phone glass: a smaller blur and no colour boost. The blur is recomputed on
+     every scroll frame, and its cost grows with the radius, so phones get a
+     lighter recipe that reads the same at this size. */
+  :root {
+    --glass-blur: 12px;
+    --glass-saturate: 100%;
+  }
+
   /* ---- Shell: content scrolls underneath the floating bar ---------------- */
   .technician-app-shell,
   .executive-content-shell {
@@ -50,10 +58,10 @@
       border-color: var(--glass-edge);
       background:
         radial-gradient(120% 140% at 50% -40%, oklch(100% 0 0 / .55), transparent 60%),
-        linear-gradient(180deg, oklch(99% .006 15 / .5), oklch(97% .012 15 / .34));
+        linear-gradient(180deg, oklch(99% .006 15 / .7), oklch(97% .012 15 / .58));
       box-shadow: var(--glass-specular), var(--elevation-float);
-      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)) brightness(1.04);
-      backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)) brightness(1.04);
+      -webkit-backdrop-filter: blur(var(--glass-blur));
+      backdrop-filter: blur(var(--glass-blur));
     }
   }
   .glass-tabbar::before,
@@ -171,17 +179,90 @@
   }
   .glass-tabbar[data-presence="compact"] .glass-tab.active .glass-tab-icon { transform: none; }
 
-  /* ---- Glass top bars ---------------------------------------------------- */
-  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    .technician-app-topbar,
-    .executive-content-shell .executive-topbar {
-      border-bottom-color: oklch(40% .06 20 / .1);
-      background: linear-gradient(180deg, oklch(99% .006 15 / .82), oklch(99% .006 15 / .66));
-      box-shadow: inset 0 -1px 0 oklch(100% 0 0 / .7), 0 10px 24px -16px oklch(28% .09 20 / .35);
-      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-      backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    }
+  /* ---- Header: a calm band with a centred title. It floats over the page,
+     slides up out of view while scrolling down and returns on the way up.
+     Only transform animates, so it stays cheap on phones. ----------------- */
+  .technician-app-shell,
+  .executive-content-shell {
+    --chrome-band: oklch(95% .005 20);
+    grid-template-rows: minmax(0, 1fr);
   }
+  .technician-app-main,
+  .executive-content-shell > .page-frame {
+    grid-row: 1;
+    padding-top: calc(var(--topbar-h, 64px) + 14px);
+  }
+
+  .technician-app-topbar,
+  .executive-content-shell .executive-topbar {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 55;
+    min-height: 0;
+    border-bottom: 1px solid oklch(40% .03 20 / .07);
+    background: var(--chrome-band);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    transform: translate3d(0, 0, 0);
+    transition: transform var(--motion-glide) var(--ease-in-out);
+  }
+  :is(.technician-app-shell, .executive-content-shell)[data-chrome="compact"] :is(.technician-app-topbar, .executive-topbar) {
+    transform: translate3d(0, -100%, 0);
+  }
+
+  /* Technician: logo | centred page title | profile + alerts */
+  .technician-app-topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    padding: max(10px, env(safe-area-inset-top)) 14px 10px;
+  }
+  .technician-brand-lockup { display: contents; }
+  .technician-brand-mark { justify-self: start; width: 36px; height: 36px; }
+  .technician-brand-mark img { width: 36px; height: 36px; }
+  .technician-brand-lockup > div { grid-column: 2; justify-items: center; }
+  .technician-brand-lockup > div > span { display: none; }
+  .technician-brand-lockup strong {
+    max-width: 52vw;
+    color: var(--ink);
+    font-size: 17px;
+    font-weight: 750;
+    letter-spacing: -.01em;
+    text-align: center;
+  }
+  .technician-topbar-actions { justify-self: end; gap: 4px; }
+
+  /* Executive: menu + page title | plant, profile, alerts */
+  .executive-content-shell .executive-topbar { padding: max(10px, env(safe-area-inset-top)) 12px 10px; }
+  .executive-topbar .topbar-breadcrumb strong { color: var(--ink); font-size: 17px; font-weight: 750; letter-spacing: -.01em; }
+  .executive-topbar .ux-plant-badge { border: 0; background: oklch(100% 0 0 / .8); }
+
+  /* Plain round controls instead of boxed chips */
+  :is(.technician-app-topbar, .executive-topbar) :is(.icon-button, .mobile-menu-button) {
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink);
+  }
+  :is(.technician-app-topbar, .executive-topbar) .profile-chip {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: oklch(100% 0 0 / .85);
+    box-shadow: none;
+    color: var(--ink);
+    font-size: 12px;
+  }
+  :is(.technician-app-topbar, .executive-topbar) :is(.icon-button, .mobile-menu-button):active { background: oklch(40% .03 20 / .08); }
+
+  /* Sticky submit panels sit above the floating tab bar, not under it. */
+  .pm-submit-panel { bottom: calc(88px + env(safe-area-inset-bottom)); }
 
   /* ---- Notification panel: pinned under the top bar, inside the screen -- */
   :is(.technician-app-topbar, .topbar) .notification-panel {
@@ -208,8 +289,8 @@
         radial-gradient(130% 60% at 0% 0%, oklch(100% 0 0 / .14), transparent 55%),
         linear-gradient(160deg, oklch(26% .09 20 / .9), oklch(38% .14 20 / .84) 55%, oklch(24% .08 20 / .92));
       box-shadow: inset -1px 0 0 oklch(100% 0 0 / .14), 26px 0 70px oklch(18% .06 20 / .35);
-      -webkit-backdrop-filter: blur(26px) saturate(160%);
-      backdrop-filter: blur(26px) saturate(160%);
+      -webkit-backdrop-filter: blur(var(--glass-blur));
+      backdrop-filter: blur(var(--glass-blur));
       animation: none;
     }
   }
@@ -221,6 +302,38 @@
     transition:
       opacity var(--motion-normal) var(--ease-in-out-soft),
       backdrop-filter var(--motion-normal) var(--ease-in-out-soft);
+  }
+}
+
+/* Decorative banner loops (moving gradients, scan lines, shines) repaint the
+   banner on every frame forever, and the glass bar then has to re-blur it.
+   Phones and reduced-motion users get the banners still. */
+@media (max-width: 820px), (prefers-reduced-motion: reduce) {
+  .dashboard-hero,
+  .dashboard-hero::before,
+  .dashboard-page::before,
+  .work-order-command::after,
+  .technician-work-order-command,
+  .spare-monitor-module::before,
+  .login-brand-panel,
+  .login-brand-panel::before,
+  .requester-kiosk-header,
+  .requester-kiosk-header::before,
+  .requester-kiosk-header::after,
+  .dashboard-hero::after,
+  .spare-dashboard-banner::before {
+    animation: none !important;
+  }
+}
+
+/* Frosted tiles inside the banners scroll with the page, so each one is
+   re-blurred every frame. On phones they keep their tint without the blur. */
+@media (max-width: 820px) {
+  .dashboard-hero-signals > a,
+  .technician-command-issue,
+  .technician-command-summary > div {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 

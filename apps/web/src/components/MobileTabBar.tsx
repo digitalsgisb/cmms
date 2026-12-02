@@ -1,7 +1,7 @@
 import { LockKeyhole, type LucideIcon } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { NavLink, useLocation } from "react-router-dom";
-import { useScrollCollapse } from "../hooks/useScrollCollapse";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { NavLink } from "react-router-dom";
+import type { BarPresence } from "../hooks/useScrollCollapse";
 
 export interface MobileTabItem {
   key: string;
@@ -19,7 +19,9 @@ export interface MobileTabItem {
 interface MobileTabBarProps {
   items: MobileTabItem[];
   label: string;
-  scrollRef: RefObject<HTMLElement>;
+  /** Scroll-driven state, shared with the header (see useScrollCollapse). */
+  presence: BarPresence;
+  onExpand: () => void;
   /** Extra classes, e.g. the legacy desktop sidebar class for the technician shell. */
   className?: string;
   tabClassName?: string;
@@ -30,9 +32,7 @@ interface MobileTabBarProps {
  * (its leading edge moves first so it stretches slightly), and the bar
  * shrinks to icons while the page scrolls down. It never leaves the screen.
  */
-export function MobileTabBar({ items, label, scrollRef, className = "", tabClassName = "" }: MobileTabBarProps) {
-  const location = useLocation();
-  const [presence, expand] = useScrollCollapse(scrollRef, location.pathname);
+export function MobileTabBar({ items, label, presence, onExpand: expand, className = "", tabClassName = "" }: MobileTabBarProps) {
   const activeIndex = items.findIndex((item) => item.active);
   const previousIndex = useRef(activeIndex);
   const [direction, setDirection] = useState<"left" | "right">("right");
