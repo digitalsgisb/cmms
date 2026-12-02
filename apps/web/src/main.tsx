@@ -9,6 +9,7 @@ import { initInstallPromptListener } from "./pwa/installPrompt";
 import { registerServiceWorker } from "./pwa/registerServiceWorker";
 import "./styles.css";
 import "./design-system.css";
+import "./mobile-glass.css";
 
 initInstallPromptListener();
 

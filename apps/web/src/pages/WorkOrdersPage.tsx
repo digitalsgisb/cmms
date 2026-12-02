@@ -193,7 +193,7 @@ export function WorkOrdersPage() {
         </label>
 
         <button className="ux-filter-toggle secondary-action" type="button" aria-expanded={filtersOpen} aria-controls="work-order-filters" onClick={() => setFiltersOpen(!filtersOpen)}>{filtersOpen ? "Hide filters" : "Filter work orders"}{[status !== "all", Boolean(month), sectionId !== "all", machineId !== "all", scope !== "all"].filter(Boolean).length ? ` (${[status !== "all", Boolean(month), sectionId !== "all", machineId !== "all", scope !== "all"].filter(Boolean).length})` : ""}</button>
-        <div id="work-order-filters" className={`ux-extra-filters ${filtersOpen ? "is-open" : ""}`}>
+        <div id="work-order-filters" className={`ux-extra-filters ds-stagger ${filtersOpen ? "is-open" : ""}`}>
         <select aria-label="Filter by status" value={status} onChange={(event) => setStatus(event.target.value as WorkOrderStatusFilter)}>
           {statusOptions.map((option) => (
             <option key={option} value={option}>

@@ -10,8 +10,8 @@ import {
   Factory,
   FolderKanban,
   LayoutDashboard,
-  LogOut,
   LockKeyhole,
+  LogOut,
   Menu,
   Package,
   Settings,
@@ -24,6 +24,7 @@ import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
 import type { NotificationRecord } from "@sugi-cmms/shared";
 import { api, mediaUrl, selectedPlant } from "../api/client";
 import { PushNotificationControl } from "./PushNotificationControl";
+import { MobileTabBar } from "./MobileTabBar";
 import { useCurrentUser } from "../state/UserContext";
 import { formatShortDate } from "../utils/format";
 import { useLiveRefresh } from "../hooks/useLiveRefresh";
@@ -320,7 +321,7 @@ export function Layout() {
                     </button>
                   </div>
                   {notificationError ? <p className="error-line" role="alert">{notificationError}</p> : null}
-                  <div className="notification-list">
+                  <div className="notification-list ds-stagger">
                     {notifications.length === 0 ? (
                       <p>No notifications yet.</p>
                     ) : (
@@ -345,33 +346,21 @@ export function Layout() {
           </div>
         </main>
 
-        <nav className="technician-tabbar" aria-label="Technician navigation">
-          {technicianTabs.map((item) => {
-            const active = isTechnicianTabActive(item.to, location.pathname);
-            if (item.locked) {
-              return (
-                <span key={item.to} className="technician-tab locked" aria-disabled="true" title="Feature in development">
-                  <item.icon size={20} aria-hidden="true" />
-                  <span>{item.label}</span>
-                  <LockKeyhole className="nav-lock" size={11} aria-hidden="true" />
-                </span>
-              );
-            }
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={`technician-tab ${active ? "active" : ""}`}
-                onClick={() => {
-                  if (item.to === "/technician") window.dispatchEvent(new CustomEvent("sugi:open-technician-jobs"));
-                }}
-              >
-                <item.icon size={20} aria-hidden="true" />
-                <span>{item.label}</span>
-              </NavLink>
-            );
-          })}
-        </nav>
+        <MobileTabBar
+          label="Technician navigation"
+          className="technician-tabbar"
+          tabClassName="technician-tab"
+          scrollRef={technicianMainRef}
+          items={technicianTabs.map((item) => ({
+            key: item.to,
+            to: item.to,
+            label: item.label,
+            icon: item.icon,
+            locked: item.locked,
+            active: isTechnicianTabActive(item.to, location.pathname),
+            onSelect: item.to === "/technician" ? () => window.dispatchEvent(new CustomEvent("sugi:open-technician-jobs")) : undefined
+          }))}
+        />
       </div>
     );
   }
@@ -665,7 +654,7 @@ export function Layout() {
                     </button>
                   </div>
                   {notificationError ? <p className="error-line" role="alert">{notificationError}</p> : null}
-                  <div className="notification-list">
+                  <div className="notification-list ds-stagger">
                     {notifications.length === 0 ? (
                       <p>No notifications yet.</p>
                     ) : (
@@ -694,28 +683,29 @@ export function Layout() {
         </main>
 
         {currentUser.role === "executive" ? (
-          <nav className="executive-tabbar" aria-label="Executive navigation">
-            {executiveTabs.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={`executive-tab ${isExecutiveTabActive(item.to, location.pathname) ? "active" : ""}`}
-              >
-                <item.icon size={20} aria-hidden="true" />
-                <span>{item.label}</span>
-              </NavLink>
-            ))}
-            <button
-              className={`executive-tab executive-more-tab ${mobileNavOpen ? "active" : ""}`}
-              type="button"
-              aria-label="Open all executive navigation"
-              aria-expanded={mobileNavOpen}
-              onClick={() => setMobileNavOpen(true)}
-            >
-              <Menu size={20} aria-hidden="true" />
-              <span>More</span>
-            </button>
-          </nav>
+          <MobileTabBar
+            label="Executive navigation"
+            className="executive-glass-tabbar"
+            scrollRef={executiveMainRef}
+            items={[
+              ...executiveTabs.map((item) => ({
+                key: item.to,
+                to: item.to,
+                label: item.label,
+                icon: item.icon,
+                active: !mobileNavOpen && isExecutiveTabActive(item.to, location.pathname)
+              })),
+              {
+                key: "more",
+                label: "More",
+                icon: Menu,
+                ariaLabel: "Open all executive navigation",
+                ariaExpanded: mobileNavOpen,
+                active: mobileNavOpen || !executiveTabs.some((item) => isExecutiveTabActive(item.to, location.pathname)),
+                onSelect: () => setMobileNavOpen(true)
+              }
+            ]}
+          />
         ) : null}
       </div>
     </div>

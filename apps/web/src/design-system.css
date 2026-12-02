@@ -1,5 +1,16 @@
-/* Shared semantic tokens and motion. Keep feedback brief and respect reduced motion. */
+/* ==========================================================================
+   SUGI CMMS design system
+   --------------------------------------------------------------------------
+   One source for color, motion, radius, elevation and the liquid-glass
+   material. Component CSS should reach for these tokens instead of literals.
+
+   Motion rule: everything that moves uses ease-in-out. Movement (position,
+   size) uses --ease-in-out; fades and color use the gentler --ease-in-out-soft.
+   Glass rule: glass is only for chrome that floats above scrolling content
+   (tab bar, menus, notification panel, sheets). Content cards stay solid.
+   ========================================================================== */
 :root {
+  /* Color — brand */
   --ink: oklch(22% .015 330);
   --ink-soft: oklch(34% .02 330);
   --muted: oklch(49% .02 340);
@@ -8,25 +19,134 @@
   --panel-solid: oklch(100% 0 0);
   --panel-soft: oklch(98% .005 10);
   --maroon: oklch(39% .14 20);
+  --maroon-ink: oklch(27% .1 20);
+  --brass-light: oklch(85% .1 85);
   --green: oklch(48% .11 155);
   --surface-loading: oklch(93% .008 10);
-  --ease-out: cubic-bezier(.16, 1, .3, 1);
-  --motion-fast: 140ms;
-  --motion-normal: 240ms;
+
+  /* Motion */
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);
+  --ease-in-out-soft: cubic-bezier(.45, 0, .55, 1);
+  --ease-out: var(--ease-in-out-soft); /* legacy alias: all motion is ease-in-out */
+  --motion-fast: 160ms;
+  --motion-normal: 260ms;
+  --motion-slow: 420ms;
+  --motion-glide: 240ms; /* tab bar highlight + minimize: quick, still eased */
+  --stagger-step: 32ms;
+
+  /* Shape */
   --radius-control: 10px;
   --radius-panel: 16px;
+  --radius-sheet: 22px;
+  --radius-pill: 999px;
+
+  /* Elevation */
+  --elevation-float: 0 18px 40px -14px oklch(28% .09 20 / .38), 0 3px 10px oklch(28% .09 20 / .1);
+
+  /* Liquid glass material */
+  --glass-tint: oklch(99% .006 15 / .58);
+  --glass-tint-deep: oklch(99% .006 15 / .36);
+  --glass-solid: oklch(99% .004 10 / .97);
+  --glass-edge: oklch(100% 0 0 / .62);
+  --glass-blur: 22px;
+  --glass-saturate: 185%;
+  --glass-specular:
+    inset 0 1px 0 oklch(100% 0 0 / .9),
+    inset 0 -1px 0 oklch(100% 0 0 / .28),
+    inset 0 0 0 .5px oklch(30% .06 20 / .08);
+  --glass-maroon-tint: oklch(28% .1 20 / .78);
 }
+
 body { font-variant-numeric: tabular-nums lining-nums; }
 :where(button, a, input, select, textarea) {
-  transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+  transition:
+    background-color var(--motion-fast) var(--ease-in-out-soft),
+    border-color var(--motion-fast) var(--ease-in-out-soft),
+    color var(--motion-fast) var(--ease-in-out-soft),
+    box-shadow var(--motion-fast) var(--ease-in-out-soft),
+    transform var(--motion-fast) var(--ease-in-out);
 }
 :where(button, a, input, select, textarea):focus-visible { outline: 2px solid var(--maroon); outline-offset: 3px; }
 button:active:not(:disabled) { transform: translateY(1px); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+/* --------------------------------------------------------------------------
+   Material: liquid glass
+   Frosted, saturated backdrop + a specular top edge and soft inner rim.
+   Falls back to near-solid where backdrop-filter or transparency is off.
+   -------------------------------------------------------------------------- */
+.glass,
+:is(.notification-panel, .performance-live-card, .search-select-menu) {
+  background: var(--glass-solid);
+  border: 1px solid var(--line);
+  box-shadow: var(--elevation-float);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass,
+  :is(.notification-panel, .performance-live-card, .search-select-menu) {
+    background: linear-gradient(180deg, var(--glass-tint), var(--glass-tint-deep));
+    border-color: var(--glass-edge);
+    box-shadow: var(--glass-specular), var(--elevation-float);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  }
+  /* Menus hold dense text: keep them frosted, but more opaque. */
+  :is(.notification-panel, .search-select-menu) {
+    --glass-tint: oklch(99% .006 15 / .9);
+    --glass-tint-deep: oklch(99% .006 15 / .84);
+  }
+}
+.notification-panel .panel-header { background: transparent; border-bottom-color: oklch(40% .05 20 / .1); }
+.search-select-menu .ux-select-heading { border-bottom-color: oklch(40% .05 20 / .1); }
+
+/* --------------------------------------------------------------------------
+   Motion: staggered reveal for any list that opens (dropdowns, menus).
+   Add .ds-stagger to the list; items enter one after another, capped at 12.
+   -------------------------------------------------------------------------- */
+@keyframes ds-item-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes ds-pop-in {
+  from { opacity: 0; transform: translateY(-6px) scale(.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes ds-sheet-in {
+  from { opacity: 0; transform: translate(-50%, calc(-50% + 10px)) scale(.97); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+:is(.ds-stagger, .nav-subitems, .nav-list) > :nth-child(2) { --ds-i: 1; }
+:is(.ds-stagger, .nav-subitems, .nav-list) > :nth-child(3) { --ds-i: 2; }
+:is(.ds-stagger, .nav-subitems, .nav-list) > :nth-child(4) { --ds-i: 3; }
+:is(.ds-stagger, .nav-subitems, .nav-list) > :nth-child(5) { --ds-i: 4; }
+:is(.ds-stagger, .nav-subitems, .nav-list) > :nth-child(6) { --ds-i: 5; }
+:is(.ds-stagger, .nav-subitems, .nav-list) > :nth-child(7) { --ds-i: 6; }
+:is(.ds-stagger, .nav-subitems, .nav-list) > :nth-child(8) { --ds-i: 7; }
+:is(.ds-stagger, .nav-subitems, .nav-list) > :nth-child(9) { --ds-i: 8; }
+:is(.ds-stagger, .nav-subitems, .nav-list) > :nth-child(10) { --ds-i: 9; }
+:is(.ds-stagger, .nav-subitems, .nav-list) > :nth-child(11) { --ds-i: 10; }
+:is(.ds-stagger, .nav-subitems, .nav-list) > :nth-child(n+12) { --ds-i: 11; }
+.ds-stagger > * {
+  animation: ds-item-in var(--motion-normal) var(--ease-in-out) both;
+  animation-delay: calc(var(--ds-i, 0) * var(--stagger-step) + 60ms);
+}
+.notification-panel { animation: ds-pop-in var(--motion-normal) var(--ease-in-out) both; transform-origin: top right; }
+.search-select-menu { animation: ds-sheet-in var(--motion-normal) var(--ease-in-out) both !important; }
+.search-select-backdrop { animation-timing-function: var(--ease-in-out-soft); }
+
+/* Sidebar groups are always mounted, so they stagger with transitions. */
+.nav-subitems { transition: max-height var(--motion-slow) var(--ease-in-out), margin var(--motion-normal) var(--ease-in-out), opacity var(--motion-fast) var(--ease-in-out-soft), transform var(--motion-normal) var(--ease-in-out); }
+.nav-subitems > * { transition: opacity var(--motion-normal) var(--ease-in-out-soft), transform var(--motion-normal) var(--ease-in-out), background var(--motion-fast) var(--ease-in-out-soft), color var(--motion-fast) var(--ease-in-out-soft); }
+.nav-group.open .nav-subitems > * { transition-delay: calc(var(--ds-i, 0) * var(--stagger-step) + 40ms), calc(var(--ds-i, 0) * var(--stagger-step) + 40ms), 0ms, 0ms; }
+.nav-group:not(.open) .nav-subitems > * { opacity: 0; transform: translateY(-6px); }
+
+/* --------------------------------------------------------------------------
+   Feedback, skeletons and legacy component tweaks
+   -------------------------------------------------------------------------- */
 .page-skeleton { display: grid; gap: 24px; width: 100%; max-width: 1500px; margin-inline: auto; padding: 24px; }
 .page-skeleton.is-compact { padding: 16px; }
 .skeleton { display: block; position: relative; overflow: hidden; background: var(--surface-loading); border-radius: var(--radius-control); min-height: 16px; }
-.skeleton::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, oklch(100% 0 0 / .65), transparent); animation: skeleton-sweep 1.6s ease-out infinite; }
+.skeleton::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, oklch(100% 0 0 / .65), transparent); animation: skeleton-sweep 1.6s var(--ease-in-out-soft) infinite; }
 .skeleton-heading { display: grid; gap: 12px; }
 .skeleton-heading > :first-child { width: min(60%, 320px); height: 32px; }
 .skeleton-heading > :last-child { width: min(80%, 480px); }
@@ -37,9 +157,9 @@ button:active:not(:disabled) { transform: translateY(1px); }
 @keyframes skeleton-sweep { to { transform: translateX(100%); } }
 @keyframes feedback-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes success-confirm { 0%, 100% { box-shadow: 0 0 0 0 oklch(55% .12 155 / 0); } 35% { box-shadow: 0 0 0 5px oklch(55% .12 155 / .16); } }
-:is(.ux-load-error, .notification-panel, .issue-feedback-toast, .success-message, .error-message) { animation: feedback-enter var(--motion-normal) var(--ease-out) both; }
-:is(.success-message, .success-line, .guest-created-success, .requester-app-toast.success, .issue-feedback-toast.success, .technician-job-card.is-updated) { animation: feedback-enter var(--motion-normal) var(--ease-out) both, success-confirm 500ms var(--ease-out) both; }
-:is(.performance-kpi-grid, .metric-grid, .work-order-grid) > * { animation: feedback-enter var(--motion-normal) var(--ease-out) both; }
+:is(.ux-load-error, .issue-feedback-toast, .success-message, .error-message) { animation: feedback-enter var(--motion-normal) var(--ease-in-out) both; }
+:is(.success-message, .success-line, .guest-created-success, .requester-app-toast.success, .issue-feedback-toast.success, .technician-job-card.is-updated) { animation: feedback-enter var(--motion-normal) var(--ease-in-out) both, success-confirm 500ms var(--ease-in-out) both; }
+:is(.performance-kpi-grid, .metric-grid, .work-order-grid) > * { animation: feedback-enter var(--motion-normal) var(--ease-in-out) both; }
 :is(.performance-kpi-grid, .metric-grid, .work-order-grid) > :nth-child(2) { animation-delay: 35ms; }
 :is(.performance-kpi-grid, .metric-grid, .work-order-grid) > :nth-child(3) { animation-delay: 70ms; }
 :is(.performance-kpi-grid, .metric-grid, .work-order-grid) > :nth-child(n+4) { animation-delay: 105ms; }
@@ -52,19 +172,6 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .performance-table-card td:nth-child(4) { min-width: 110px; overflow-wrap: normal; word-break: normal; }
 .performance-kpi, .performance-chart-card, .performance-table-card { box-shadow: none; border-radius: var(--radius-panel); }
 .performance-hero::before, .performance-hero::after { display: none; }
-/* Glass belongs on elevated controls, with a solid fallback and readable content. */
-:is(.notification-panel, .performance-live-card, .mobile-bottom-nav) {
-  background: var(--panel-solid);
-  border: 1px solid var(--line);
-  box-shadow: 0 8px 28px oklch(22% .03 20 / .1);
-}
-@supports (backdrop-filter: blur(16px)) {
-  :is(.notification-panel, .performance-live-card, .mobile-bottom-nav) {
-    background: oklch(99% .004 10 / .87);
-    backdrop-filter: blur(16px) saturate(1.2);
-    border-color: oklch(100% 0 0 / .65);
-  }
-}
 .performance-live-card { color: var(--ink); }
 .performance-live-card :is(strong, time) { color: var(--ink); }
 .performance-live-card small { color: var(--muted); }
@@ -72,12 +179,5 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .performance-live-card .performance-live-actions button:hover { background: var(--panel-solid); }
 .performance-hero { background: var(--maroon-dark); box-shadow: none; }
 .performance-header-icon { background: oklch(100% 0 0 / .08); box-shadow: none; }
-@media (prefers-reduced-transparency: reduce) {
-  :is(.notification-panel, .performance-live-card, .mobile-bottom-nav) { background: var(--panel-solid); backdrop-filter: none; }
-}
 @media (max-width: 600px) { .skeleton-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .page-skeleton { padding: 16px; gap: 16px; } }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
-  .skeleton::after { display: none; }
-}
 @media print { .page-skeleton { display: none; } }

@@ -182,7 +182,7 @@ export function SearchableSelect({
                 }}
               />
             </label>
-            <div className="search-select-options" id={listboxId} role="listbox" aria-label={label}>
+            <div className="search-select-options ds-stagger" id={listboxId} role="listbox" aria-label={label}>
               {filteredOptions.length > 0 ? (
                 filteredOptions.map((option, index) => (
                   <button
