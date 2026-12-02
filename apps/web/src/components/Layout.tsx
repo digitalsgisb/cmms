@@ -19,7 +19,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
 import type { NotificationRecord } from "@sugi-cmms/shared";
 import { api, mediaUrl, selectedPlant } from "../api/client";
@@ -29,6 +29,7 @@ import { useCurrentUser } from "../state/UserContext";
 import { formatShortDate } from "../utils/format";
 import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import { usePageScrollRestoration } from "../hooks/usePageScrollRestoration";
+import { useScrollCollapse } from "../hooks/useScrollCollapse";
 
 const navItems = [
   { to: "/users", label: "Users", icon: Users },
@@ -81,6 +82,22 @@ export function Layout() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const location = useLocation();
   usePageScrollRestoration();
+  // One scroll state drives the phone chrome: scrolling down slides the header
+  // away and shrinks the tab bar; scrolling up (or a tap on the bar) restores both.
+  const [chromePresence, expandChrome] = useScrollCollapse(
+    currentUser?.role === "technician" ? technicianMainRef : executiveMainRef,
+    location.pathname
+  );
+  // The header floats over the page on phones, so the page needs its height as padding.
+  const headerObserver = useRef<ResizeObserver | null>(null);
+  const measureHeader = useCallback((header: HTMLElement | null) => {
+    headerObserver.current?.disconnect();
+    headerObserver.current = null;
+    if (!header || typeof ResizeObserver === "undefined") return;
+    const shell = header.parentElement;
+    headerObserver.current = new ResizeObserver(() => shell?.style.setProperty("--topbar-h", `${header.offsetHeight}px`));
+    headerObserver.current.observe(header);
+  }, []);
   const isRequester = currentUser?.role === "requester";
   const hasDeveloperAccess = Boolean(currentUser && ["executive", "admin", "developer"].includes(currentUser.role));
   const canUseTechnicianViews = currentUser ? currentUser.role !== "requester" : true;
@@ -135,6 +152,7 @@ export function Layout() {
 
   useLiveRefresh(["notifications"], loadNotifications, { enabled: Boolean(currentUser), fallbackMs: 15000 });
 
+  const chrome = panelOpen ? "expanded" : chromePresence;
   const unreadCount = useMemo(() => notifications.filter((notification) => !notification.readAt).length, [notifications]);
   const breadcrumb = useMemo(() => {
     if (performanceActive) {
@@ -290,9 +308,9 @@ export function Layout() {
 
   if (currentUser.role === "technician") {
     return (
-      <div className="technician-app-shell">
+      <div className="technician-app-shell" data-chrome={chrome}>
         <a className="ux-skip-link" href="#main-content">Skip to content</a>
-        <header className="technician-app-topbar">
+        <header className="technician-app-topbar" ref={measureHeader}>
           <div className="technician-brand-lockup">
             <span className="technician-brand-mark">
               <img src="/brand/sugi_logo.png" alt="Sugihara Grand" />
@@ -350,7 +368,8 @@ export function Layout() {
           label="Technician navigation"
           className="technician-tabbar"
           tabClassName="technician-tab"
-          scrollRef={technicianMainRef}
+          presence={chrome}
+          onExpand={expandChrome}
           items={technicianTabs.map((item) => ({
             key: item.to,
             to: item.to,
@@ -609,9 +628,9 @@ export function Layout() {
         onClick={() => setMobileNavOpen(false)}
       />
 
-      <div className={`content-shell ${currentUser.role === "executive" ? "executive-content-shell" : ""}`}>
+      <div className={`content-shell ${currentUser.role === "executive" ? "executive-content-shell" : ""}`} data-chrome={currentUser.role === "executive" ? chrome : undefined}>
         <a className="ux-skip-link" href="#main-content">Skip to content</a>
-        <header className={`topbar ${currentUser.role === "executive" ? "executive-topbar" : ""}`}>
+        <header className={`topbar ${currentUser.role === "executive" ? "executive-topbar" : ""}`} ref={currentUser.role === "executive" ? measureHeader : undefined}>
           <div className="topbar-main">
             <button
               className="mobile-menu-button"
@@ -686,7 +705,8 @@ export function Layout() {
           <MobileTabBar
             label="Executive navigation"
             className="executive-glass-tabbar"
-            scrollRef={executiveMainRef}
+            presence={chrome}
+            onExpand={expandChrome}
             items={[
               ...executiveTabs.map((item) => ({
                 key: item.to,
