@@ -2721,6 +2721,8 @@ function listMovementDetails(whereClause = "", params: Array<string | number | n
   ).map(normalizeMovementDetail);
 }
 
+// Counts active parts only: NON ACTIVE items are no longer stocked, so counting
+// them as stock-outs drowns the real shortages. Low and out never overlap.
 function inventorySummary(): SpareInventoryResponse["summary"] {
   const summary = row<{
     totalParts: number;
@@ -2730,10 +2732,11 @@ function inventorySummary(): SpareInventoryResponse["summary"] {
   }>(db.prepare(`
     SELECT
       COUNT(*) as totalParts,
-      SUM(CASE WHEN minStock > 0 AND currentStock <= minStock THEN 1 ELSE 0 END) as lowStock,
+      SUM(CASE WHEN currentStock > 0 AND minStock > 0 AND currentStock <= minStock THEN 1 ELSE 0 END) as lowStock,
       SUM(CASE WHEN currentStock <= 0 THEN 1 ELSE 0 END) as outOfStock,
       SUM(currentStock * price) as totalValue
     FROM scoped_spare_parts
+    WHERE active = 1
   `).get());
   const unsyncedMovements = row<{ count: number }>(
     db.prepare("SELECT COUNT(*) as count FROM scoped_stock_movements WHERE syncStatus IN ('pending', 'failed')").get()

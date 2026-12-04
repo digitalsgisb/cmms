@@ -4,6 +4,15 @@ import {
   AlertTriangle,
   Boxes,
   CheckCircle2,
+  ChevronDown,
+  Cable,
+  Cog,
+  Droplet,
+  Droplets,
+  Fan,
+  Wind,
+  Wrench,
+  Zap,
   ClipboardCopy,
   Download,
   ExternalLink,
@@ -17,21 +26,38 @@ import {
   ScanLine,
   Search,
   Settings2,
-  SlidersHorizontal,
-  Warehouse
+  Warehouse,
+  X
 } from "lucide-react";
 import type { IScannerControls } from "@zxing/browser";
 import QRCode from "qrcode";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { flushSync } from "react-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { SparePart, SparePartDetail, SpareSyncSettings, StockMovementDetail, StockMovementType, WorkOrder } from "@sugi-cmms/shared";
 import { api } from "../api/client";
 import { useCurrentUser } from "../state/UserContext";
 import { formatDateTime } from "../utils/format";
 import { useLiveRefresh } from "../hooks/useLiveRefresh";
+import {
+  compareParts,
+  type DataGap,
+  gapLabel,
+  gaugeGeometry,
+  hasGap,
+  movingLabel,
+  partName,
+  reorderCsv,
+  type SpareSort,
+  type StockTier,
+  stockTier,
+  suggestedOrder,
+  tierLabel
+} from "../utils/spareTriage";
+import "./spare-parts.css";
 
 type SpareView = "dashboard" | "inventory" | "scanner" | "setup" | "detail";
-type StockFilter = "all" | "low" | "out";
+type TierFilter = "active" | StockTier;
 type AdjustmentType = Exclude<StockMovementType, "issue">;
 type IssueFeedback = {
   state: "loading" | "success" | "error";
@@ -50,29 +76,102 @@ function numberText(value: number) {
   return new Intl.NumberFormat("en-MY", { maximumFractionDigits: 2 }).format(value || 0);
 }
 
-function stockState(part: SparePart) {
-  if (part.currentStock <= 0) {
-    return "out";
-  }
+const tierFilters: TierFilter[] = ["active", "out", "low", "nomin", "ok", "inactive"];
+const sortLabels: Record<SpareSort, string> = {
+  priority: "Most urgent first",
+  stock: "Lowest stock first",
+  name: "Name A–Z",
+  itemNo: "Item number"
+};
+const groupPageSize = 20;
 
-  if (part.minStock > 0 && part.currentStock <= part.minStock) {
-    return "low";
+/**
+ * Runs a layout change as a view transition, so cards glide to their new grid
+ * places instead of jumping. Falls back to an instant change where unsupported
+ * or when the person prefers reduced motion.
+ */
+function withLayoutTransition(update: () => void) {
+  const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (reduceMotion || document.hidden || typeof document.startViewTransition !== "function") {
+    update();
+    return;
   }
-
-  return "ok";
+  const transition = document.startViewTransition(() => flushSync(update));
+  // A skipped animation (tab hidden mid-way, another transition starting) still applies the update.
+  transition.ready.catch(() => undefined);
+  transition.finished.catch(() => undefined);
 }
 
-function stockLabel(part: SparePart) {
-  const state = stockState(part);
-  if (state === "out") {
-    return "Out";
-  }
+/** A recognisable icon per category, matched on the masterlist's category name. */
+function categoryIcon(name: string) {
+  const key = name.toUpperCase();
+  if (key.includes("WATERJET")) return Droplets;
+  if (key.includes("LUBRIC")) return Droplet;
+  if (key.includes("ELECTRIC")) return Zap;
+  if (key.includes("WIRE") || key.includes("CABLE")) return Cable;
+  if (key.includes("MOTOR")) return Fan;
+  if (key.includes("PNEUMATIC")) return Wind;
+  if (key.includes("BEARING") || key.includes("GEAR") || key.includes("BELT")) return Cog;
+  if (key.includes("MECH")) return Wrench;
+  return Package;
+}
 
-  if (state === "low") {
-    return "Low";
-  }
+function plural(count: number, one: string, many: string) {
+  return `${numberText(count)} ${count === 1 ? one : many}`;
+}
 
-  return "OK";
+/** Stock on a rail from zero to max, with the minimum marked as a tick. */
+function StockGauge({ part }: { part: SparePart }) {
+  const { fill, min } = gaugeGeometry(part);
+  return (
+    <span className={`stock-gauge tier-${stockTier(part)}`} aria-hidden="true">
+      <i style={{ width: `${fill}%` }} />
+      {min !== null ? <b style={{ left: `${min}%` }} /> : null}
+    </span>
+  );
+}
+
+function stockFigure(part: SparePart) {
+  const unit = part.uom || "unit";
+  return part.minStock > 0
+    ? `${numberText(part.currentStock)} ${unit}, min ${numberText(part.minStock)}`
+    : `${numberText(part.currentStock)} ${unit}`;
+}
+
+function PartRow({ part, onIssue, showCategory = true, pending = false }: { part: SparePart; onIssue?: () => void; showCategory?: boolean; pending?: boolean }) {
+  const tier = stockTier(part);
+  const rank = (part.partRank || "").trim().toUpperCase();
+  return (
+    <article className={`part-row tier-${tier} ${pending ? "is-pending" : ""}`} aria-busy={pending || undefined}>
+      <Link to={`/spare-parts/${encodeURIComponent(part.itemNo)}`} aria-label={`${partName(part)}, ${part.itemNo}. ${tierLabel[tier]}, ${stockFigure(part)}`}>
+        <span className="part-row-name">
+          <strong>{partName(part)}</strong>
+          <small>{part.itemNo}{showCategory ? ` · ${part.category || "Uncategorised"}` : ""}{movingLabel(part) ? ` · ${movingLabel(part)}` : ""}</small>
+        </span>
+        <span className="part-row-stock">
+          <strong>{numberText(part.currentStock)}<small> {part.uom || "unit"}</small></strong>
+          <small>{pending ? "Saving…" : part.minStock > 0 ? `min ${numberText(part.minStock)}` : "no min"}</small>
+        </span>
+        {rank ? <span className={`rank-badge rank-${rank.toLowerCase()}`} title={`Part rank ${rank}`}>{rank}</span> : <span className="rank-badge rank-none" aria-hidden="true" />}
+        <StockGauge part={part} />
+      </Link>
+      {onIssue ? (
+        <button type="button" className="part-row-issue" onClick={onIssue} disabled={part.currentStock <= 0} title={part.currentStock <= 0 ? "Nothing to issue" : "Issue this part"}>
+          <QrCode size={16} aria-hidden="true" />
+          <span className="sr-only">Issue {part.itemNo}</span>
+        </button>
+      ) : null}
+    </article>
+  );
+}
+
+function downloadText(filename: string, text: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 function canIssueAgainst(workOrder: WorkOrder) {
@@ -144,9 +243,58 @@ export function SparePartsPage() {
   const [recentMovements, setRecentMovements] = useState<SparePartDetail["movements"]>([]);
   const [myMovements, setMyMovements] = useState<StockMovementDetail[]>([]);
   const [technicianPartView, setTechnicianPartView] = useState<"issue" | "history">("issue");
-  const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("all");
-  const [stockFilter, setStockFilter] = useState<StockFilter>("all");
+  // Inventory filters live in the URL so they survive opening a part and coming back.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const search = searchParams.get("q") || "";
+  const category = searchParams.get("cat") || "all";
+  const tierParam = searchParams.get("show") as TierFilter | null;
+  const tierFilter: TierFilter = tierParam && tierFilters.includes(tierParam) ? tierParam : "active";
+  const sortParam = searchParams.get("sort") as SpareSort | null;
+  const sort: SpareSort = sortParam && sortParam in sortLabels ? sortParam : "priority";
+  const gapParam = searchParams.get("gap") as DataGap | null;
+  const gapFilter: DataGap | null = gapParam && gapParam in gapLabel ? gapParam : null;
+  // Category cards: explicit open/closed choices and how many rows each card shows.
+  const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>({});
+  // Cards whose parts list is folding away; they stay open until the fold finishes.
+  const [closingGroups, setClosingGroups] = useState<Set<string>>(() => new Set());
+  const closingRef = useRef(new Set<string>());
+
+  function toggleGroup(name: string, open: boolean) {
+    if (!open) {
+      withLayoutTransition(() => setGroupOpen((current) => ({ ...current, [name]: true })));
+      return;
+    }
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduceMotion) {
+      setGroupOpen((current) => ({ ...current, [name]: false }));
+      return;
+    }
+    closingRef.current.add(name);
+    setClosingGroups((current) => new Set(current).add(name));
+    // Safety net in case the fold's animationend never fires.
+    window.setTimeout(() => finishClosing(name), 700);
+  }
+
+  // Step two of closing: once the list has folded, shrink the card back into the grid.
+  function finishClosing(name: string) {
+    if (!closingRef.current.delete(name)) return;
+    withLayoutTransition(() => {
+      setGroupOpen((current) => ({ ...current, [name]: false }));
+      setClosingGroups((current) => {
+        const next = new Set(current);
+        next.delete(name);
+        return next;
+      });
+    });
+  }
+  const [groupShown, setGroupShown] = useState<Record<string, number>>({});
+
+  function setFilter(key: string, value: string, fallback = "") {
+    const next = new URLSearchParams(searchParams);
+    if (!value || value === fallback) next.delete(key);
+    else next.set(key, value);
+    setSearchParams(next, { replace: true });
+  }
   const [qrText, setQrText] = useState("");
   const [qrMatches, setQrMatches] = useState<SparePart[]>([]);
   const [issuePart, setIssuePart] = useState<SparePart | null>(null);
@@ -172,6 +320,9 @@ export function SparePartsPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  // Parts whose stock was changed optimistically and is still waiting on the server.
+  const [pendingItems, setPendingItems] = useState<Set<string>>(() => new Set());
+  const pendingRef = useRef(new Map<string, number>());
   const [issueFeedback, setIssueFeedback] = useState<IssueFeedback | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [scanDetected, setScanDetected] = useState(false);
@@ -211,7 +362,7 @@ export function SparePartsPage() {
 
   async function loadInventory() {
     const inventory = await api.spareInventory();
-    setParts(inventory.parts);
+    setParts((current) => inventory.parts.map((part) => keepPendingStock(part, current.find((item) => item.itemNo === part.itemNo))));
     setSuppliersCount(inventory.suppliers.length);
     setSummary(inventory.summary);
     setRecentMovements(inventory.recentMovements);
@@ -220,9 +371,9 @@ export function SparePartsPage() {
 
   async function loadDetail(itemNo: string) {
     const nextDetail = await api.sparePart(itemNo);
-    setDetail(nextDetail);
+    setDetail((current) => keepPendingStock(nextDetail, current));
     if (issueRoute) {
-      setIssuePart(nextDetail);
+      setIssuePart((current) => keepPendingStock(nextDetail, current));
     }
   }
 
@@ -355,29 +506,35 @@ export function SparePartsPage() {
 
   const categories = useMemo(() => [...new Set(parts.map((part) => part.category).filter(Boolean))].sort(), [parts]);
   const activeWorkOrders = useMemo(() => workOrders.filter(canIssueAgainst), [workOrders]);
-  const lowStockParts = useMemo(() => parts.filter((part) => stockState(part) === "low").slice(0, 8), [parts]);
-  const outOfStockParts = useMemo(() => parts.filter((part) => stockState(part) === "out").slice(0, 8), [parts]);
+  const tierCounts = useMemo(() => {
+    const counts: Record<StockTier, number> = { out: 0, low: 0, nomin: 0, ok: 0, inactive: 0 };
+    parts.forEach((part) => { counts[stockTier(part)] += 1; });
+    return counts;
+  }, [parts]);
+  const activeCount = parts.length - tierCounts.inactive;
+  const prioritised = useMemo(() => [...parts].sort(compareParts("priority")), [parts]);
+  const reorderParts = useMemo(() => prioritised.filter((part) => ["out", "low"].includes(stockTier(part))), [prioritised]);
+  const gapCounts = useMemo(() => {
+    const active = parts.filter((part) => part.active);
+    return (Object.keys(gapLabel) as DataGap[]).map((gap) => ({ gap, count: active.filter((part) => hasGap(part, gap)).length }));
+  }, [parts]);
   const categoryStats = useMemo(() => {
     return categories.map((name) => {
-      const categoryParts = parts.filter((part) => part.category === name);
-      return {
-        name,
-        count: categoryParts.length,
-        low: categoryParts.filter((part) => stockState(part) !== "ok").length
-      };
-    }).sort((first, second) => second.count - first.count || first.name.localeCompare(second.name));
+      const counts: Record<StockTier, number> = { out: 0, low: 0, nomin: 0, ok: 0, inactive: 0 };
+      parts.filter((part) => part.category === name).forEach((part) => { counts[stockTier(part)] += 1; });
+      return { name, counts, active: counts.out + counts.low + counts.nomin + counts.ok };
+    })
+      .filter((item) => item.active > 0)
+      .sort((first, second) => (second.counts.out + second.counts.low) - (first.counts.out + first.counts.low) || second.active - first.active);
   }, [categories, parts]);
-  const categorySnapshot = useMemo(() => categoryStats.slice(0, 8), [categoryStats]);
-  const categoryChartMax = useMemo(() => Math.max(1, ...categorySnapshot.map((item) => item.count)), [categorySnapshot]);
+  const categoryChartMax = useMemo(() => Math.max(1, ...categoryStats.map((item) => item.active)), [categoryStats]);
 
-  const filteredParts = useMemo(() => {
-    const needle = search.toLowerCase().trim();
+  // Parts matching search, category and data-gap filters, before the stock-state chip.
+  const scopedParts = useMemo(() => {
+    const tokens = search.toLowerCase().split(/\s+/).filter(Boolean);
     return parts.filter((part) => {
       const matchesCategory = category === "all" || part.category === category;
-      const matchesStock =
-        stockFilter === "all" ||
-        (stockFilter === "low" && stockState(part) === "low") ||
-        (stockFilter === "out" && stockState(part) === "out");
+      const matchesGap = !gapFilter || (part.active && hasGap(part, gapFilter));
       const searchable = [
         part.itemNo,
         part.searchName,
@@ -391,32 +548,54 @@ export function SparePartsPage() {
         part.stockRank,
         part.status
       ].join(" ").toLowerCase();
-      return matchesCategory && matchesStock && searchable.includes(needle);
+      return matchesCategory && matchesGap && tokens.every((token) => searchable.includes(token));
     });
-  }, [parts, search, category, stockFilter]);
+  }, [parts, search, category, gapFilter]);
 
-  const filteredPartGroups = useMemo(() => {
+  const scopedTierCounts = useMemo(() => {
+    const counts: Record<TierFilter, number> = { active: 0, out: 0, low: 0, nomin: 0, ok: 0, inactive: 0 };
+    scopedParts.forEach((part) => {
+      const tier = stockTier(part);
+      counts[tier] += 1;
+      if (tier !== "inactive") counts.active += 1;
+    });
+    return counts;
+  }, [scopedParts]);
+
+  const filteredParts = useMemo(() => {
+    const matching = scopedParts.filter((part) => {
+      const tier = stockTier(part);
+      return tierFilter === "active" ? tier !== "inactive" : tier === tierFilter;
+    });
+    return matching.sort(compareParts(sort));
+  }, [scopedParts, tierFilter, sort]);
+
+  const partGroups = useMemo(() => {
     const groups = new Map<string, SparePart[]>();
     filteredParts.forEach((part) => {
       const key = part.category || "Uncategorised";
-      const current = groups.get(key) || [];
-      current.push(part);
-      groups.set(key, current);
+      groups.set(key, [...(groups.get(key) || []), part]);
     });
+    return [...groups.entries()].map(([name, items]) => {
+      const counts: Record<StockTier, number> = { out: 0, low: 0, nomin: 0, ok: 0, inactive: 0 };
+      items.forEach((part) => { counts[stockTier(part)] += 1; });
+      return { name, items, counts };
+    }).sort((first, second) =>
+      sort === "priority"
+        ? (second.counts.out + second.counts.low) - (first.counts.out + first.counts.low) || first.name.localeCompare(second.name)
+        : first.name.localeCompare(second.name)
+    );
+  }, [filteredParts, sort]);
 
-    return [...groups.entries()]
-      .sort(([first], [second]) => first.localeCompare(second))
-      .map(([name, items]) => ({
-        name,
-        items: [...items].sort((first, second) => {
-          const firstLabel = first.searchName || first.description || first.itemNo;
-          const secondLabel = second.searchName || second.description || second.itemNo;
-          return firstLabel.localeCompare(secondLabel);
-        }),
-        low: items.filter((part) => stockState(part) === "low").length,
-        out: items.filter((part) => stockState(part) === "out").length
-      }));
-  }, [filteredParts]);
+  // Browsing everything starts collapsed; any narrowing filter opens the cards.
+  const groupsOpenByDefault = Boolean(search.trim() || gapFilter || tierFilter !== "active" || category !== "all");
+
+  useEffect(() => {
+    setGroupOpen({});
+    setClosingGroups(new Set());
+    closingRef.current.clear();
+    setGroupShown({});
+  }, [search, category, tierFilter, sort, gapFilter]);
 
   const manualPartOptions = useMemo(() => {
     const needle = manualPartSearch.toLowerCase().trim();
@@ -438,13 +617,11 @@ export function SparePartsPage() {
 
     return [...source]
       .sort((first, second) => {
-        const firstState = stockState(first);
-        const secondState = stockState(second);
-        if (firstState === "out" && secondState !== "out") {
-          return 1;
-        }
-        if (firstState !== "out" && secondState === "out") {
-          return -1;
+        // Parts you can actually take come first; empty and inactive ones sink.
+        const firstEmpty = first.currentStock <= 0 || !first.active;
+        const secondEmpty = second.currentStock <= 0 || !second.active;
+        if (firstEmpty !== secondEmpty) {
+          return firstEmpty ? 1 : -1;
         }
         return (first.searchName || first.description || first.itemNo).localeCompare(second.searchName || second.description || second.itemNo);
       })
@@ -517,6 +694,43 @@ export function SparePartsPage() {
     setBusy((currentBusy) => (currentBusy === "camera" ? "" : currentBusy));
   }
 
+  /**
+   * Optimistic stock change: every view of the part (cards, rows, detail,
+   * issue form) moves at once, before the server answers. The returned undo
+   * reverses it on failure; the caller then reloads to get the server's truth.
+   */
+  function applyOptimisticStock(itemNo: string, delta: number) {
+    const shift = (amount: number) => {
+      const move = <T extends SparePart>(part: T): T => part.itemNo === itemNo ? { ...part, currentStock: part.currentStock + amount } : part;
+      setParts((current) => current.map(move));
+      setDetail((current) => (current ? move(current) : current));
+      setIssuePart((current) => (current ? move(current) : current));
+    };
+    shift(delta);
+    pendingRef.current.set(itemNo, (pendingRef.current.get(itemNo) || 0) + 1);
+    setPendingItems(new Set(pendingRef.current.keys()));
+    let settled = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      const left = (pendingRef.current.get(itemNo) || 1) - 1;
+      if (left > 0) pendingRef.current.set(itemNo, left);
+      else pendingRef.current.delete(itemNo);
+      setPendingItems(new Set(pendingRef.current.keys()));
+    };
+    return { settle, undo: () => { shift(-delta); settle(); } };
+  }
+
+  /** Background refreshes must not overwrite a stock number that is still being saved. */
+  function keepPendingStock<T extends SparePart>(fresh: T, local: SparePart | null | undefined): T {
+    return local && pendingRef.current.has(fresh.itemNo) ? { ...fresh, currentStock: local.currentStock } : fresh;
+  }
+
+  async function refreshAfterFailure(itemNo: string) {
+    await loadInventory().catch(console.error);
+    if (detail?.itemNo === itemNo) await loadDetail(itemNo).catch(console.error);
+  }
+
   async function submitIssue(event: FormEvent) {
     event.preventDefault();
     if (!currentUser || !issuePart) {
@@ -535,6 +749,7 @@ export function SparePartsPage() {
       title: "Issuing spare",
       detail: `Deducting ${numberText(quantity)} ${unit} from ${selectedPart.itemNo}.`
     });
+    const optimistic = applyOptimisticStock(selectedPart.itemNo, -quantity);
 
     try {
       const movement = await api.issueSparePart(selectedPart.itemNo, {
@@ -543,6 +758,7 @@ export function SparePartsPage() {
         quantity,
         note: issueNote
       });
+      optimistic.settle();
       setIssueQuantity("1");
       setIssueNote("");
       setIssuePart((selectedPart) => selectedPart?.itemNo === movement.itemNo ? { ...selectedPart, currentStock: movement.afterStock } : selectedPart);
@@ -564,8 +780,10 @@ export function SparePartsPage() {
         await loadDetail(selectedPart.itemNo);
       }
     } catch (issueError) {
+      optimistic.undo();
+      void refreshAfterFailure(selectedPart.itemNo);
       const issueMessage = issueError instanceof Error ? issueError.message : "Unable to issue spare part.";
-      setError(issueMessage);
+      setError(`Not issued, stock restored. ${issueMessage}`);
       vibratePhone(130);
       showIssueFeedback({
         state: "error",
@@ -699,23 +917,30 @@ export function SparePartsPage() {
       return;
     }
 
+    const itemNo = detail.itemNo;
+    const quantity = Number(adjustQuantity);
     setBusy("adjust");
     setError("");
     setMessage("");
+    // Same rule as the server: write-offs subtract, everything else adds (corrections may be negative).
+    const optimistic = applyOptimisticStock(itemNo, adjustType === "write_off" ? -quantity : quantity);
     try {
-      const movement = await api.adjustSparePart(detail.itemNo, {
+      const movement = await api.adjustSparePart(itemNo, {
         actorId: currentUser.id,
         type: adjustType,
-        quantity: Number(adjustQuantity),
+        quantity,
         note: adjustNote
       });
+      optimistic.settle();
       setAdjustQuantity("1");
       setAdjustNote("");
       setMessage(`Adjustment saved. ${movement.itemNo} is now ${numberText(movement.afterStock)}.`);
       await loadInventory();
-      await loadDetail(detail.itemNo);
+      await loadDetail(itemNo);
     } catch (adjustError) {
-      setError(adjustError instanceof Error ? adjustError.message : "Unable to adjust stock.");
+      optimistic.undo();
+      void refreshAfterFailure(itemNo);
+      setError(`Not saved, stock restored. ${adjustError instanceof Error ? adjustError.message : "Unable to adjust stock."}`);
     } finally {
       setBusy("");
     }
@@ -742,39 +967,6 @@ export function SparePartsPage() {
     link.download = `spare-${detail.itemNo.replace(/[^a-z0-9-]+/gi, "_")}-qr.svg`;
     link.click();
     URL.revokeObjectURL(url);
-  }
-
-  function renderMetrics() {
-    if (inventoryLoading) return <PageSkeleton label="Loading spare parts" compact />;
-    return (
-      <div className="spare-metrics">
-        <article>
-          <Package size={18} aria-hidden="true" />
-          <span>SKUs</span>
-          <strong>{numberText(summary.totalParts)}</strong>
-        </article>
-        <article className={summary.lowStock > 0 ? "warn" : ""}>
-          <AlertTriangle size={18} aria-hidden="true" />
-          <span>Low stock</span>
-          <strong>{numberText(summary.lowStock)}</strong>
-        </article>
-        <article className={summary.outOfStock > 0 ? "danger" : ""}>
-          <Boxes size={18} aria-hidden="true" />
-          <span>Out</span>
-          <strong>{numberText(summary.outOfStock)}</strong>
-        </article>
-        <article>
-          <Warehouse size={18} aria-hidden="true" />
-          <span>Value</span>
-          <strong>{money.format(summary.totalValue)}</strong>
-        </article>
-        <article className={summary.unsyncedMovements > 0 ? "warn" : ""}>
-          <RefreshCw size={18} aria-hidden="true" />
-          <span>Unsynced</span>
-          <strong>{numberText(summary.unsyncedMovements)}</strong>
-        </article>
-      </div>
-    );
   }
 
   function renderTabs() {
@@ -1067,81 +1259,179 @@ export function SparePartsPage() {
   }
 
   function renderInventoryPanel() {
+    const allOpen = partGroups.every((group) => groupOpen[group.name] ?? (groupsOpenByDefault || partGroups.length === 1));
+    const hasFilters = Boolean(search || category !== "all" || gapFilter || tierFilter !== "active");
     return (
       <section className="section-panel spare-inventory-panel">
-        <div className="section-header">
-          <div>
-            <h2>Inventory Register</h2>
-            <span>{filteredParts.length} visible across {filteredPartGroups.length} categories, {suppliersCount} supplier rows</span>
-          </div>
-          <SlidersHorizontal size={20} aria-hidden="true" />
-        </div>
-
-        <div className="filter-bar spare-filter-bar">
+        <div className="inventory-toolbar">
           <label className="search-input">
             <Search size={17} aria-hidden="true" />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search spare parts" />
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setFilter("q", event.target.value)}
+              placeholder="Search name, item no, supplier"
+              aria-label="Search spare parts"
+            />
           </label>
-          <select value={category} onChange={(event) => setCategory(event.target.value)}>
-            <option value="all">All categories</option>
-            {categories.map((item) => (
-              <option key={item} value={item}>{item}</option>
+          <div className="inventory-selects">
+            <select value={category} onChange={(event) => setFilter("cat", event.target.value, "all")} aria-label="Category">
+              <option value="all">All categories</option>
+              {categories.map((item) => (
+                <option key={item} value={item}>{item}</option>
+              ))}
+            </select>
+            <select value={sort} onChange={(event) => setFilter("sort", event.target.value, "priority")} aria-label="Sort">
+              {(Object.keys(sortLabels) as SpareSort[]).map((key) => (
+                <option key={key} value={key}>{sortLabels[key]}</option>
+              ))}
+            </select>
+          </div>
+          <div className="tier-chips" role="radiogroup" aria-label="Stock state">
+            {tierFilters.map((key) => (
+              <button
+                key={key}
+                type="button"
+                role="radio"
+                aria-checked={tierFilter === key}
+                className={`tier-chip chip-${key} ${tierFilter === key ? "active" : ""}`}
+                onClick={() => setFilter("show", key, "active")}
+              >
+                {key === "active" ? "All active" : tierLabel[key]}
+                <b>{numberText(scopedTierCounts[key])}</b>
+              </button>
             ))}
-          </select>
-          <select value={stockFilter} onChange={(event) => setStockFilter(event.target.value as StockFilter)}>
-            <option value="all">All stock</option>
-            <option value="low">Low stock</option>
-            <option value="out">Out of stock</option>
-          </select>
+          </div>
         </div>
 
-        <div className="inventory-category-list">
-          {filteredParts.length === 0 ? (
-            <p className="quiet-panel">No spare parts found.</p>
-          ) : (
-            filteredPartGroups.map((group) => (
-              <section key={group.name} className="inventory-category-section">
-                <div className="inventory-category-header">
-                  <div>
-                    <h3>{group.name}</h3>
-                    <span>{group.items.length} spare parts</span>
-                  </div>
-                  <div className="inventory-category-summary">
-                    <span>{group.low} low</span>
-                    <span>{group.out} out</span>
-                  </div>
-                </div>
-                <div className="spare-list">
-                  {group.items.map((part) => (
-                    <article key={part.itemNo} className={`spare-row stock-${stockState(part)}`}>
-                      <Link to={`/spare-parts/${encodeURIComponent(part.itemNo)}`}>
-                        <div>
-                          <strong>{part.itemNo}</strong>
-                          <span>{part.searchName || part.description}</span>
-                        </div>
-                        <em>{part.category || "Uncategorised"}</em>
-                        <span>{part.supplier || part.supplier1 || "No supplier"}</span>
-                        <span>{numberText(part.currentStock)} {part.uom}</span>
-                        <span className="stock-pill">{stockLabel(part)}</span>
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          chooseIssuePart(part);
-                          navigate("/spare-parts/scanner");
-                        }}
-                        disabled={!canIssue}
-                      >
-                        <QrCode size={15} aria-hidden="true" />
-                        Issue
-                      </button>
-                    </article>
-                  ))}
-                </div>
-              </section>
-            ))
-          )}
+        <div className="inventory-result-line">
+          <span>
+            {plural(filteredParts.length, "part", "parts")} in {plural(partGroups.length, "category", "categories")}
+            {gapFilter ? (
+              <button type="button" className="gap-tag" onClick={() => setFilter("gap", "")}>
+                {gapLabel[gapFilter]}
+                <X size={13} aria-hidden="true" />
+                <span className="sr-only">Remove filter</span>
+              </button>
+            ) : null}
+          </span>
+          <span className="inventory-result-actions">
+            {partGroups.length > 1 ? (
+              <button type="button" className="text-button" onClick={() => withLayoutTransition(() => setGroupOpen(Object.fromEntries(partGroups.map((group) => [group.name, !allOpen]))))}>
+                {allOpen ? "Collapse all" : "Expand all"}
+              </button>
+            ) : null}
+            {hasFilters ? (
+              <button type="button" className="text-button" onClick={() => setSearchParams(new URLSearchParams(), { replace: true })}>Clear filters</button>
+            ) : null}
+          </span>
         </div>
+
+        {filteredParts.length === 0 ? (
+          <div className="inventory-empty">
+            <Search size={22} aria-hidden="true" />
+            <strong>No parts match</strong>
+            <span>{tierFilter !== "active" ? `Nothing is "${tierLabel[tierFilter as StockTier]}" with these filters. Try All active.` : "Try the item number or fewer words."}</span>
+          </div>
+        ) : (
+          <div className="category-cards">
+            {partGroups.map((group) => {
+              const open = groupOpen[group.name] ?? (groupsOpenByDefault || partGroups.length === 1);
+              const shown = groupShown[group.name] ?? groupPageSize;
+              const reorder = group.items.filter((part) => ["out", "low"].includes(stockTier(part))).sort(compareParts("priority"));
+              const urgent = reorder[0];
+              const bodyId = `category-${group.name.replace(/[^a-z0-9]+/gi, "-")}`;
+              const closing = closingGroups.has(group.name);
+              const CategoryIcon = categoryIcon(group.name);
+              return (
+                <section
+                  key={group.name}
+                  className={`category-card ${open ? "open" : ""} ${closing ? "closing" : ""}`}
+                  style={{ viewTransitionName: `spare-${bodyId}` }}
+                >
+                  <button
+                    type="button"
+                    className="category-card-header"
+                    aria-expanded={open}
+                    aria-controls={bodyId}
+                    onClick={() => { if (!closing) toggleGroup(group.name, open); }}
+                  >
+                    <span className={`category-icon ${reorder.length ? "has-shortage" : ""}`}><CategoryIcon size={22} aria-hidden="true" /></span>
+                    <span className="category-card-title">
+                      <strong>{group.name}</strong>
+                      <small>
+                        {plural(group.items.length, "part", "parts")}
+                        {group.counts.out ? <> · <em className="text-out">{numberText(group.counts.out)} out</em></> : null}
+                        {group.counts.low ? <> · <em className="text-low">{numberText(group.counts.low)} below min</em></> : null}
+                      </small>
+                    </span>
+                    <ChevronDown className="category-card-chevron" size={20} aria-hidden="true" />
+                  </button>
+
+                  <span className="category-stack-track" aria-hidden="true">
+                    {(["out", "low", "nomin", "ok", "inactive"] as StockTier[]).map((tier) => group.counts[tier] > 0 ? (
+                      <i key={tier} className={`tier-${tier}`} style={{ flexGrow: group.counts[tier] }} />
+                    ) : null)}
+                  </span>
+
+                  <div className="category-card-footer">
+                    {urgent ? (
+                      <Link to={`/spare-parts/${encodeURIComponent(urgent.itemNo)}`} className="category-urgent">
+                        <small>Most urgent</small>
+                        <strong>{partName(urgent)}</strong>
+                        <span className={`tier-${stockTier(urgent)}`}>{pendingItems.has(urgent.itemNo) ? "Saving…" : stockFigure(urgent)}</span>
+                      </Link>
+                    ) : (
+                      <span className="category-urgent">
+                        <small>Most urgent</small>
+                        <strong className="all-good">Nothing to reorder</strong>
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      disabled={!reorder.length}
+                      onClick={() => downloadText(`reorder-${group.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${new Date().toISOString().slice(0, 10)}.csv`, `\ufeff${reorderCsv(reorder)}`, "text/csv;charset=utf-8")}
+                    >
+                      <Download size={16} aria-hidden="true" />
+                      Export list
+                    </button>
+                  </div>
+
+                  {open ? (
+                    <div
+                      className="category-card-body"
+                      id={bodyId}
+                      onAnimationEnd={(event) => {
+                        if (closing && event.target === event.currentTarget) finishClosing(group.name);
+                      }}
+                    >
+                      <div className="category-card-body-inner">
+                      <div className="part-list">
+                        {group.items.slice(0, shown).map((part) => (
+                          <PartRow
+                            key={part.itemNo}
+                            part={part}
+                            showCategory={false}
+                            pending={pendingItems.has(part.itemNo)}
+                            onIssue={canIssue ? () => { chooseIssuePart(part); navigate("/spare-parts/scanner"); } : undefined}
+                          />
+                        ))}
+                      </div>
+                      {group.items.length > shown ? (
+                        <button type="button" className="show-more-button" onClick={() => setGroupShown((current) => ({ ...current, [group.name]: shown + groupPageSize }))}>
+                          Show {Math.min(groupPageSize, group.items.length - shown)} more in {group.name}
+                          <small>{numberText(group.items.length - shown)} left</small>
+                        </button>
+                      ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+                </section>
+              );
+            })}
+          </div>
+        )}
       </section>
     );
   }
@@ -1270,11 +1560,16 @@ export function SparePartsPage() {
           <Package size={20} aria-hidden="true" />
         </div>
 
-        <dl className="spare-detail-grid">
+        <div className={`detail-stock tier-${stockTier(detail)} ${pendingItems.has(detail.itemNo) ? "is-pending" : ""}`} aria-busy={pendingItems.has(detail.itemNo) || undefined}>
           <div>
-            <dt>Stock</dt>
-            <dd>{numberText(detail.currentStock)} {detail.uom}</dd>
+            <span className="tier-label">{tierLabel[stockTier(detail)]}{pendingItems.has(detail.itemNo) ? " · Saving…" : ""}</span>
+            <strong>{numberText(detail.currentStock)} <small>{detail.uom || "unit"} on the shelf</small></strong>
+            {["out", "low"].includes(stockTier(detail)) ? <small>Suggested order: {numberText(suggestedOrder(detail))} {detail.uom || "unit"}{detail.maxStock > 0 ? ` to reach max ${numberText(detail.maxStock)}` : ""}</small> : null}
           </div>
+          <StockGauge part={detail} />
+        </div>
+
+        <dl className="spare-detail-grid">
           <div>
             <dt>Min / Max</dt>
             <dd>{numberText(detail.minStock)} / {numberText(detail.maxStock)}</dd>
@@ -1400,117 +1695,124 @@ export function SparePartsPage() {
     );
   }
 
+  function exportReorderList() {
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadText(`reorder-list-${stamp}.csv`, `\ufeff${reorderCsv(reorderParts)}`, "text/csv;charset=utf-8");
+  }
+
   function renderDashboard() {
+    if (inventoryLoading) return <PageSkeleton label="Loading spare parts" compact />;
+    const shortTiers: StockTier[] = ["out", "low", "nomin", "ok"];
+    const headline = tierCounts.out + tierCounts.low === 0
+      ? "Nothing needs reordering right now."
+      : `${plural(tierCounts.out, "part is", "parts are")} out of stock and ${plural(tierCounts.low, "is", "are")} below minimum.`;
+    const preview = reorderParts.slice(0, 10);
+
     return (
       <>
-        <section className="spare-dashboard-banner">
-          <div>
-            <span>Store control</span>
-            <h2>Spare inventory health</h2>
-            <p>{summary.lowStock + summary.outOfStock} parts need attention across {categories.length} categories.</p>
+        <section className="section-panel store-health">
+          <h2>{headline}</h2>
+          <p>
+            Out of {numberText(activeCount)} active parts, worth {money.format(summary.totalValue)} on the shelf.
+            {tierCounts.inactive > 0 ? ` ${numberText(tierCounts.inactive)} inactive parts are left out of these numbers.` : ""}
+          </p>
+          <div className="health-bar" role="img" aria-label={shortTiers.map((tier) => `${tierLabel[tier]} ${tierCounts[tier]}`).join(", ")}>
+            {shortTiers.map((tier) => tierCounts[tier] > 0 ? (
+              <i key={tier} className={`tier-${tier}`} style={{ flexGrow: tierCounts[tier] }} />
+            ) : null)}
           </div>
-          <div className="spare-banner-stats">
-            <strong>{numberText(summary.totalParts)} SKUs</strong>
-            <strong>{numberText(summary.lowStock)} low</strong>
-            <strong>{numberText(summary.outOfStock)} out</strong>
-            <strong>{syncConfigured ? "Sheet ready" : "Sheet off"}</strong>
-          </div>
+          <ul className="health-legend">
+            {shortTiers.map((tier) => (
+              <li key={tier}>
+                <Link to={`/spare-parts/inventory?show=${tier}`} className={`tier-${tier}`}>
+                  <span className="legend-swatch" aria-hidden="true" />
+                  <strong>{numberText(tierCounts[tier])}</strong>
+                  {tierLabel[tier]}
+                </Link>
+              </li>
+            ))}
+          </ul>
         </section>
 
         <div className="spare-dashboard-grid">
-          <section className="section-panel spare-health-panel">
-          <div className="section-header">
-            <div>
-              <h2>Stock Watch</h2>
-              <span>{summary.lowStock + summary.outOfStock} parts need attention</span>
+          <section className="section-panel reorder-panel">
+            <div className="section-header">
+              <div>
+                <h2>Reorder list</h2>
+                <span>Out of stock or below minimum, most urgent first: rank A and fast-moving parts lead.</span>
+              </div>
+              {reorderParts.length > 0 ? (
+                <button type="button" className="ghost-button" onClick={exportReorderList}>
+                  <Download size={16} aria-hidden="true" />
+                  Export CSV
+                </button>
+              ) : null}
             </div>
-            <AlertTriangle size={20} aria-hidden="true" />
-          </div>
-          <div className="stock-watch-columns">
-            <div>
-              <h3>Low Stock</h3>
-              {lowStockParts.length === 0 ? <p>Clear</p> : lowStockParts.map((part) => (
-                <Link key={part.itemNo} to={`/spare-parts/${encodeURIComponent(part.itemNo)}`}>
-                  <strong>{part.itemNo}</strong>
-                  <span>{part.searchName || part.description}</span>
-                  <em>{numberText(part.currentStock)} {part.uom}</em>
-                </Link>
-              ))}
-            </div>
-            <div>
-              <h3>Out of Stock</h3>
-              {outOfStockParts.length === 0 ? <p>Clear</p> : outOfStockParts.map((part) => (
-                <Link key={part.itemNo} to={`/spare-parts/${encodeURIComponent(part.itemNo)}`}>
-                  <strong>{part.itemNo}</strong>
-                  <span>{part.searchName || part.description}</span>
-                  <em>{numberText(part.currentStock)} {part.uom}</em>
-                </Link>
-              ))}
-            </div>
-          </div>
-          </section>
-
-          <section className="section-panel spare-category-panel">
-          <div className="section-header">
-            <div>
-              <h2>Category Snapshot</h2>
-              <span>{categories.length} categories</span>
-            </div>
-            <Boxes size={20} aria-hidden="true" />
-          </div>
-          <div className="category-chart-list">
-            {categorySnapshot.length === 0 ? (
-              <p>No category data yet.</p>
+            {preview.length === 0 ? (
+              <div className="inventory-empty">
+                <CheckCircle2 size={22} aria-hidden="true" />
+                <strong>Every active part is above its minimum</strong>
+              </div>
             ) : (
-              categorySnapshot.map((item) => (
-                <Link
-                  key={item.name}
-                  to="/spare-parts/inventory"
-                  onClick={() => {
-                    setCategory(item.name);
-                    setStockFilter("all");
-                    setSearch("");
-                  }}
-                  className="category-bar-row"
-                >
-                  <strong>{item.name}</strong>
-                  <span className="category-bar-track">
-                    <i style={{ width: `${Math.max(8, (item.count / categoryChartMax) * 100)}%` }} />
-                  </span>
-                  <em>{item.count} items / {item.low} attention</em>
-                </Link>
-              ))
+              <div className="part-list">
+                {preview.map((part) => <PartRow key={part.itemNo} part={part} pending={pendingItems.has(part.itemNo)} />)}
+              </div>
             )}
-          </div>
-          </section>
-
-          {renderRecentMovementPanel()}
-
-          <section className="section-panel spare-command-panel">
-          <div className="section-header">
-            <div>
-              <h2>Command</h2>
-              <span>{syncConfigured ? "Sheet sync ready" : "Sheet sync off"}</span>
-            </div>
-            <SlidersHorizontal size={20} aria-hidden="true" />
-          </div>
-          <div className="spare-command-links">
-            <Link to="/spare-parts/inventory">
-              <Package size={17} aria-hidden="true" />
-              Inventory
-            </Link>
-            <Link to="/spare-parts/scanner">
-              <QrCode size={17} aria-hidden="true" />
-              QR Scanner
-            </Link>
-            {canManage ? (
-              <Link to="/spare-parts/setup">
-                <Settings2 size={17} aria-hidden="true" />
-                Sheet Setup
+            {reorderParts.length > preview.length ? (
+              <Link className="show-more-button" to="/spare-parts/inventory">
+                See all {numberText(reorderParts.length)} in inventory
               </Link>
             ) : null}
-          </div>
           </section>
+
+          <div className="spare-side-stack">
+            <section className="section-panel spare-category-panel">
+              <div className="section-header">
+                <div>
+                  <h2>By category</h2>
+                  <span>Active parts, categories with most shortages first</span>
+                </div>
+                <Boxes size={20} aria-hidden="true" />
+              </div>
+              <div className="category-stack-list">
+                {categoryStats.length === 0 ? <p>No category data yet.</p> : categoryStats.map((item) => (
+                  <Link key={item.name} to={`/spare-parts/inventory?cat=${encodeURIComponent(item.name)}`} className="category-stack-row">
+                    <strong>{item.name}</strong>
+                    <em>{item.counts.out + item.counts.low > 0 ? `${item.counts.out + item.counts.low} to reorder` : "All stocked"} · {item.active}</em>
+                    <span className="category-stack-track" style={{ width: `${Math.max(6, (item.active / categoryChartMax) * 100)}%` }} aria-hidden="true">
+                      {shortTiers.map((tier) => item.counts[tier] > 0 ? <i key={tier} className={`tier-${tier}`} style={{ flexGrow: item.counts[tier] }} /> : null)}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </section>
+
+            {canManage ? (
+              <section className="section-panel data-gap-panel">
+                <div className="section-header">
+                  <div>
+                    <h2>Masterlist gaps</h2>
+                    <span>Active parts missing details. Fix them in the sheet, then pull.</span>
+                  </div>
+                  <FileSpreadsheet size={20} aria-hidden="true" />
+                </div>
+                <div className="data-gap-list">
+                  <Link to="/spare-parts/inventory?show=nomin">
+                    <span><strong>Out, no minimum</strong><small>Set a minimum, or mark the part NON ACTIVE</small></span>
+                    <b>{numberText(tierCounts.nomin)}</b>
+                  </Link>
+                  {gapCounts.map(({ gap, count }) => (
+                    <Link key={gap} to={`/spare-parts/inventory?gap=${gap}`}>
+                      <span><strong>{gapLabel[gap]}</strong><small>{gap === "price" ? "Stock value is understated" : gap === "supplier" ? "Nobody to order from" : "Shortages can't be detected"}</small></span>
+                      <b>{numberText(count)}</b>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            {renderRecentMovementPanel()}
+          </div>
         </div>
       </>
     );
@@ -1526,7 +1828,7 @@ export function SparePartsPage() {
           <h1>{title}</h1>
           {technicianMode ? <p className="tech-parts-page-intro">Find a part, link it to your job, and keep a clear record.</p> : null}
         </div>
-        {!technicianMode ? (
+        {!technicianMode && !inventoryLoading ? (
           <span className={`sync-chip ${syncConfigured ? "ready" : "offline"}`}>
             <RefreshCw size={16} aria-hidden="true" />
             {syncConfigured ? "Sheet sync ready" : "Sheet sync off"}
@@ -1540,7 +1842,6 @@ export function SparePartsPage() {
       {message ? <p className="success-line">{message}</p> : null}
       {error ? <p className="error-line" role="alert">{error}</p> : null}
 
-      {!["dashboard", "scanner", "setup"].includes(view) ? renderMetrics() : null}
       {view === "dashboard" ? renderDashboard() : null}
       {view === "inventory" ? (
         <div className="spare-inventory-shell">{renderInventoryPanel()}</div>
