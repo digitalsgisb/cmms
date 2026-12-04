@@ -19,6 +19,8 @@ import {
   addPmResultPhoto,
   addComment,
   adjustSparePart,
+  createSparePart,
+  updateSparePart,
   authenticateAirLeakIntegration,
   assignPmTemplate,
   assignWorkOrder,
@@ -790,6 +792,23 @@ app.post("/api/pm/schedules/:id/verify", (request, response) => {
   response.json(verifyPmSchedule(request.params.id, String(request.body.actorId)));
 });
 
+function sparePartFieldsFromBody(body: Record<string, unknown>) {
+  return {
+    category: String(body.category ?? ""),
+    description: String(body.description ?? ""),
+    searchName: String(body.searchName ?? ""),
+    uom: String(body.uom ?? ""),
+    price: Number(body.price ?? 0),
+    partRank: String(body.partRank ?? ""),
+    stockRank: String(body.stockRank ?? ""),
+    minStock: Number(body.minStock ?? 0),
+    maxStock: Number(body.maxStock ?? 0),
+    supplier: String(body.supplier ?? ""),
+    leadTime: String(body.leadTime ?? ""),
+    active: body.active !== false
+  };
+}
+
 app.get("/api/spare-parts", (_request, response) => {
   response.json(listSpareInventory());
 });
@@ -868,6 +887,16 @@ app.patch("/api/integrations/air-leaks/settings", (request, response) => {
 app.post("/api/integrations/air-leaks/retry", asyncHandler(async (request, response) => {
   response.json(await flushAirLeakSyncQueue(String(request.body.actorId || "")));
 }));
+
+app.post("/api/spare-parts", (request, response) => {
+  const body = request.body || {};
+  response.status(201).json(createSparePart({ ...sparePartFieldsFromBody(body), actorId: String(body.actorId || ""), itemNo: String(body.itemNo || ""), openingStock: Number(body.openingStock || 0) }));
+});
+
+app.patch("/api/spare-parts/:itemNo", (request, response) => {
+  const body = request.body || {};
+  response.json(updateSparePart(request.params.itemNo, { ...sparePartFieldsFromBody(body), actorId: String(body.actorId || "") }));
+});
 
 app.get("/api/spare-parts/:itemNo", (request, response) => {
   response.json(getSparePartDetail(request.params.itemNo));

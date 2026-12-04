@@ -32,6 +32,8 @@ import type {
   PublicRequesterWorkOrder,
   Section,
   SpareAdjustmentInput,
+  CreateSparePartInput,
+  UpdateSparePartInput,
   SpareImportInput,
   SpareImportResult,
   SpareInventoryResponse,
@@ -344,6 +346,16 @@ export const api = {
   issueSparePart: (itemNo: string, input: SpareIssueInput) =>
     request<StockMovementDetail>(`/api/spare-parts/${encodeURIComponent(itemNo)}/issue`, {
       method: "POST",
+      body: JSON.stringify(input)
+    }),
+  createSparePart: (input: CreateSparePartInput) =>
+    request<SparePartDetail>("/api/spare-parts", {
+      method: "POST",
+      body: JSON.stringify(input)
+    }),
+  updateSparePart: (itemNo: string, input: UpdateSparePartInput) =>
+    request<SparePartDetail>(`/api/spare-parts/${encodeURIComponent(itemNo)}`, {
+      method: "PATCH",
       body: JSON.stringify(input)
     }),
   adjustSparePart: (itemNo: string, input: SpareAdjustmentInput) =>

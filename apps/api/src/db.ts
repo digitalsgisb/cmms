@@ -46,6 +46,9 @@ import type {
   PublicRequesterWorkOrder,
   Section,
   SpareAdjustmentInput,
+  SparePartFields,
+  CreateSparePartInput,
+  UpdateSparePartInput,
   SpareImportInput,
   SpareImportResult,
   SpareInventoryResponse,
@@ -2552,7 +2555,10 @@ function spareSyncRuntimeSettings() {
     masterSheetName,
     supplierSheetName,
     movementSheetName,
-    configured: Boolean(scriptUrl && token)
+    // Google Sheet sync is retired: the app is now the source of truth for spare
+    // parts. Saved script settings are kept so this stays reversible, but nothing
+    // is pulled from or pushed to the sheet. Movements are recorded as "disabled".
+    configured: false as boolean
   };
 }
 
@@ -2971,6 +2977,96 @@ function importSpareRows(actorId: string, masterRows: SheetRecord[], supplierRow
     errors,
     inventory: listSpareInventory()
   };
+}
+
+function cleanPartFields(input: SparePartFields) {
+  const text = (value: unknown, max = 200) => String(value ?? "").trim().slice(0, max);
+  const amount = (value: unknown, label: string) => {
+    const parsed = Number(value ?? 0);
+    if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`${label} must be zero or more.`);
+    return parsed;
+  };
+  const fields = {
+    category: text(input.category, 80).toUpperCase(),
+    description: text(input.description),
+    searchName: text(input.searchName) || text(input.description),
+    uom: text(input.uom, 20) || "Pcs",
+    price: amount(input.price, "Price"),
+    partRank: text(input.partRank, 2).toUpperCase(),
+    stockRank: text(input.stockRank, 60),
+    minStock: amount(input.minStock, "Minimum stock"),
+    maxStock: amount(input.maxStock, "Maximum stock"),
+    supplier: text(input.supplier, 160),
+    leadTime: text(input.leadTime, 40),
+    active: input.active !== false
+  };
+  if (!fields.description) throw new Error("Part name is required.");
+  if (!fields.category) throw new Error("Category is required.");
+  if (fields.partRank && !["A", "B", "C"].includes(fields.partRank)) throw new Error("Rank must be A, B or C.");
+  if (fields.maxStock > 0 && fields.maxStock < fields.minStock) throw new Error("Maximum stock can't be lower than the minimum.");
+  return fields;
+}
+
+export function createSparePart(input: CreateSparePartInput): SparePartDetail {
+  const actor = requireSpareManager(input.actorId);
+  const itemNo = String(input.itemNo ?? "").trim().toUpperCase().slice(0, 80);
+  if (!itemNo) throw new Error("Item number is required.");
+  if (!/^[A-Z0-9][A-Z0-9._\-/]*$/.test(itemNo)) throw new Error("Item number can only use letters, numbers, dots, dashes and slashes.");
+  const fields = cleanPartFields(input);
+  const openingStock = Number(input.openingStock ?? 0);
+  if (!Number.isFinite(openingStock) || openingStock < 0) throw new Error("Opening stock must be zero or more.");
+  if (row<{ itemNo: string } | undefined>(db.prepare("SELECT itemNo FROM scoped_spare_parts WHERE itemNo = ? COLLATE NOCASE").get(itemNo))) {
+    throw new Error(`Item number ${itemNo} already exists.`);
+  }
+
+  const timestamp = now();
+  db.prepare(`
+    INSERT INTO spare_parts (plantId,
+      itemNo, no, category, description, uom, price, partRank, status, stockRank,
+      minStock, maxStock, searchName, openingStock, currentStock, source,
+      supplier, supplier1, supplier2, supplier3, leadTime, active, createdAt, updatedAt
+    ) VALUES (cmms_write_plant(), ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'app', ?, ?, '', '', ?, ?, ?, ?)
+  `).run(
+    itemNo, fields.category, fields.description, fields.uom, fields.price, fields.partRank,
+    fields.active ? "ACTIVE" : "NON ACTIVE", fields.stockRank, fields.minStock, fields.maxStock,
+    fields.searchName, openingStock, fields.supplier, fields.supplier, fields.leadTime,
+    boolNumber(fields.active), timestamp, timestamp
+  );
+
+  if (openingStock > 0) {
+    createStockMovement({
+      itemNo,
+      workOrderId: null,
+      actorId: actor.id,
+      type: "restock",
+      quantity: openingStock,
+      note: "Opening stock when the part was added.",
+      source: "manual_adjustment"
+    });
+  }
+  return getSparePartDetail(itemNo);
+}
+
+export function updateSparePart(itemNo: string, input: UpdateSparePartInput): SparePartDetail {
+  requireSpareManager(input.actorId);
+  const part = getSparePart(itemNo);
+  const fields = cleanPartFields(input);
+  // Keep the status text from the old masterlist unless active/inactive actually flips.
+  const status = part.active === fields.active ? part.status || (fields.active ? "ACTIVE" : "NON ACTIVE") : fields.active ? "ACTIVE" : "NON ACTIVE";
+
+  db.prepare(`
+    UPDATE spare_parts SET
+      category = ?, description = ?, searchName = ?, uom = ?, price = ?, partRank = ?,
+      stockRank = ?, minStock = ?, maxStock = ?, supplier = ?,
+      supplier1 = CASE WHEN supplier1 = '' OR supplier1 = supplier THEN ? ELSE supplier1 END,
+      leadTime = ?, status = ?, active = ?, updatedAt = ?
+    WHERE itemNo = ? AND plantId = cmms_write_plant()
+  `).run(
+    fields.category, fields.description, fields.searchName, fields.uom, fields.price, fields.partRank,
+    fields.stockRank, fields.minStock, fields.maxStock, fields.supplier, fields.supplier,
+    fields.leadTime, status, boolNumber(fields.active), now(), part.itemNo
+  );
+  return getSparePartDetail(part.itemNo);
 }
 
 export function importSpareParts(input: SpareImportInput): SpareImportResult {

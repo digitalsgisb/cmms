@@ -169,7 +169,6 @@ export function Layout() {
       { match: "/technician/more", label: "More" },
       { match: "/technician", label: "Technician" },
       { match: "/assets", label: "Assets" },
-      { match: "/spare-parts/setup", label: "Integration setup" },
       { match: "/spare-parts/scanner", label: "Spare Scanner" },
       { match: "/spare-parts/inventory", label: "Spare Inventory" },
       { match: "/spare-parts/issue", label: "Spare Scanner" },
@@ -490,11 +489,6 @@ export function Layout() {
               {canUseTechnicianViews ? (
                 <NavLink to="/spare-parts/scanner" tabIndex={sparePartsOpen ? 0 : -1} className={({ isActive }) => (isActive ? "active" : "")} onClick={() => setMobileNavOpen(false)}>
                   QR Scanner
-                </NavLink>
-              ) : null}
-              {["executive", "admin", "developer"].includes(currentUser.role) ? (
-                <NavLink to="/spare-parts/setup" tabIndex={sparePartsOpen ? 0 : -1} className={({ isActive }) => (isActive ? "active" : "")} onClick={() => setMobileNavOpen(false)}>
-                  Sheet Setup
                 </NavLink>
               ) : null}
             </div>

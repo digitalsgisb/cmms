@@ -709,6 +709,33 @@ export interface SpareAdjustmentInput {
   note: string;
 }
 
+/** Part details people maintain in the app. Stock itself only changes through movements. */
+export interface SparePartFields {
+  category: string;
+  description: string;
+  searchName: string;
+  uom: string;
+  price: number;
+  partRank: string;
+  stockRank: string;
+  minStock: number;
+  maxStock: number;
+  supplier: string;
+  leadTime: string;
+  active: boolean;
+}
+
+export interface CreateSparePartInput extends SparePartFields {
+  actorId: string;
+  itemNo: string;
+  /** Recorded as an "Opening stock" restock movement so the history starts complete. */
+  openingStock: number;
+}
+
+export interface UpdateSparePartInput extends SparePartFields {
+  actorId: string;
+}
+
 export interface SpareSyncResult {
   configured: boolean;
   ok: boolean;

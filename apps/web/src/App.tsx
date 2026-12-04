@@ -63,7 +63,8 @@ export function App() {
         <Route path="/spare-parts" element={<SparePartsPage />} />
         <Route path="/spare-parts/inventory" element={<SparePartsPage />} />
         <Route path="/spare-parts/scanner" element={<SparePartsPage />} />
-        <Route path="/spare-parts/setup" element={<SparePartsPage />} />
+        {/* Google Sheet sync is retired; old bookmarks land on the spare parts dashboard. */}
+        <Route path="/spare-parts/setup" element={<Navigate to="/spare-parts" replace />} />
         <Route path="/spare-parts/issue/:itemNo" element={<SparePartsPage />} />
         <Route path="/spare-parts/:itemNo" element={<SparePartsPage />} />
         <Route path="/preventive-maintenance/*" element={<RestrictedFeature name="Preventive Maintenance"><PreventiveMaintenancePage /></RestrictedFeature>} />

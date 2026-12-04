@@ -16,7 +16,8 @@ import {
   ClipboardCopy,
   Download,
   ExternalLink,
-  FileSpreadsheet,
+  ClipboardList,
+  Pencil,
   History,
   Minus,
   Package,
@@ -25,7 +26,6 @@ import {
   RefreshCw,
   ScanLine,
   Search,
-  Settings2,
   Warehouse,
   X
 } from "lucide-react";
@@ -34,7 +34,7 @@ import QRCode from "qrcode";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import type { SparePart, SparePartDetail, SpareSyncSettings, StockMovementDetail, StockMovementType, WorkOrder } from "@sugi-cmms/shared";
+import type { SparePart, SparePartDetail, StockMovementDetail, StockMovementType, WorkOrder } from "@sugi-cmms/shared";
 import { api } from "../api/client";
 import { useCurrentUser } from "../state/UserContext";
 import { formatDateTime } from "../utils/format";
@@ -54,9 +54,10 @@ import {
   suggestedOrder,
   tierLabel
 } from "../utils/spareTriage";
+import { type PartFormRequest, type PartFormValues, SparePartForm } from "./SparePartForm";
 import "./spare-parts.css";
 
-type SpareView = "dashboard" | "inventory" | "scanner" | "setup" | "detail";
+type SpareView = "dashboard" | "inventory" | "scanner" | "detail";
 type TierFilter = "active" | StockTier;
 type AdjustmentType = Exclude<StockMovementType, "issue">;
 type IssueFeedback = {
@@ -138,14 +139,14 @@ function stockFigure(part: SparePart) {
     : `${numberText(part.currentStock)} ${unit}`;
 }
 
-function PartRow({ part, onIssue, showCategory = true, pending = false }: { part: SparePart; onIssue?: () => void; showCategory?: boolean; pending?: boolean }) {
+function PartRow({ part, onIssue, showCategory = true, pending = false, isNew = false }: { part: SparePart; onIssue?: () => void; showCategory?: boolean; pending?: boolean; isNew?: boolean }) {
   const tier = stockTier(part);
   const rank = (part.partRank || "").trim().toUpperCase();
   return (
-    <article className={`part-row tier-${tier} ${pending ? "is-pending" : ""}`} aria-busy={pending || undefined}>
+    <article className={`part-row tier-${tier} ${pending ? "is-pending" : ""} ${isNew ? "is-new" : ""}`} aria-busy={pending || undefined}>
       <Link to={`/spare-parts/${encodeURIComponent(part.itemNo)}`} aria-label={`${partName(part)}, ${part.itemNo}. ${tierLabel[tier]}, ${stockFigure(part)}`}>
         <span className="part-row-name">
-          <strong>{partName(part)}</strong>
+          <strong>{partName(part)}{isNew ? <em className="new-tag">New</em> : null}</strong>
           <small>{part.itemNo}{showCategory ? ` · ${part.category || "Uncategorised"}` : ""}{movingLabel(part) ? ` · ${movingLabel(part)}` : ""}</small>
         </span>
         <span className="part-row-stock">
@@ -156,10 +157,13 @@ function PartRow({ part, onIssue, showCategory = true, pending = false }: { part
         <StockGauge part={part} />
       </Link>
       {onIssue ? (
-        <button type="button" className="part-row-issue" onClick={onIssue} disabled={part.currentStock <= 0} title={part.currentStock <= 0 ? "Nothing to issue" : "Issue this part"}>
-          <QrCode size={16} aria-hidden="true" />
-          <span className="sr-only">Issue {part.itemNo}</span>
-        </button>
+        // Only parts with stock can be issued; an empty slot keeps the rows aligned.
+        part.currentStock > 0 && part.active ? (
+          <button type="button" className="part-row-issue" onClick={onIssue} title="Issue this part to a work order">
+            <QrCode size={16} aria-hidden="true" />
+            <span>Issue</span>
+          </button>
+        ) : <span className="part-row-issue-slot" aria-hidden="true" />
       ) : null}
     </article>
   );
@@ -220,18 +224,15 @@ export function SparePartsPage() {
   const view: SpareView =
     technicianMode || issueRoute || location.pathname.startsWith("/spare-parts/scanner")
       ? "scanner"
-      : location.pathname.startsWith("/spare-parts/setup")
-        ? "setup"
-        : location.pathname.startsWith("/spare-parts/inventory")
-          ? "inventory"
-          : routeItemNo
-            ? "detail"
-            : "dashboard";
+      : location.pathname.startsWith("/spare-parts/inventory")
+        ? "inventory"
+        : routeItemNo
+          ? "detail"
+          : "dashboard";
 
   const [parts, setParts] = useState<SparePart[]>([]);
   const [workOrders, setWorkOrders] = useState<WorkOrder[]>([]);
   const [detail, setDetail] = useState<SparePartDetail | null>(null);
-  const [suppliersCount, setSuppliersCount] = useState(0);
   const [summary, setSummary] = useState({
     totalParts: 0,
     lowStock: 0,
@@ -239,7 +240,6 @@ export function SparePartsPage() {
     totalValue: 0,
     unsyncedMovements: 0
   });
-  const [syncConfigured, setSyncConfigured] = useState(false);
   const [recentMovements, setRecentMovements] = useState<SparePartDetail["movements"]>([]);
   const [myMovements, setMyMovements] = useState<StockMovementDetail[]>([]);
   const [technicianPartView, setTechnicianPartView] = useState<"issue" | "history">("issue");
@@ -302,17 +302,6 @@ export function SparePartsPage() {
   const [issueWorkOrderId, setIssueWorkOrderId] = useState("");
   const [issueQuantity, setIssueQuantity] = useState("1");
   const [issueNote, setIssueNote] = useState("");
-  const [masterText, setMasterText] = useState("");
-  const [supplierText, setSupplierText] = useState("");
-  const [syncSettings, setSyncSettings] = useState<SpareSyncSettings>({
-    scriptUrl: "",
-    hasToken: false,
-    masterSheetName: "Masterlist",
-    supplierSheetName: "Supplier",
-    movementSheetName: "Movement Log",
-    configured: false
-  });
-  const [syncToken, setSyncToken] = useState("");
   const [adjustType, setAdjustType] = useState<AdjustmentType>("restock");
   const [adjustQuantity, setAdjustQuantity] = useState("1");
   const [adjustNote, setAdjustNote] = useState("");
@@ -323,6 +312,9 @@ export function SparePartsPage() {
   // Parts whose stock was changed optimistically and is still waiting on the server.
   const [pendingItems, setPendingItems] = useState<Set<string>>(() => new Set());
   const pendingRef = useRef(new Map<string, number>());
+  const [partForm, setPartForm] = useState<PartFormRequest | null>(null);
+  // Parts added in this visit: shown first in their card so the new row is visible at once.
+  const [recentlyAdded, setRecentlyAdded] = useState<string[]>([]);
   const [issueFeedback, setIssueFeedback] = useState<IssueFeedback | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [scanDetected, setScanDetected] = useState(false);
@@ -362,18 +354,22 @@ export function SparePartsPage() {
 
   async function loadInventory() {
     const inventory = await api.spareInventory();
-    setParts((current) => inventory.parts.map((part) => keepPendingStock(part, current.find((item) => item.itemNo === part.itemNo))));
-    setSuppliersCount(inventory.suppliers.length);
+    setParts((current) => {
+      const fresh = inventory.parts.map((part) => keepPendingPart(part, current.find((item) => item.itemNo === part.itemNo)));
+      const freshIds = new Set(fresh.map((part) => part.itemNo));
+      // A part added a moment ago may not be in this response yet; keep it while it saves.
+      const stillSaving = current.filter((part) => pendingRef.current.has(part.itemNo) && !freshIds.has(part.itemNo));
+      return [...stillSaving, ...fresh];
+    });
     setSummary(inventory.summary);
     setRecentMovements(inventory.recentMovements);
-    setSyncConfigured(inventory.syncConfigured);
   }
 
   async function loadDetail(itemNo: string) {
     const nextDetail = await api.sparePart(itemNo);
-    setDetail((current) => keepPendingStock(nextDetail, current));
+    setDetail((current) => keepPendingPart(nextDetail, current));
     if (issueRoute) {
-      setIssuePart((current) => keepPendingStock(nextDetail, current));
+      setIssuePart((current) => keepPendingPart(nextDetail, current));
     }
   }
 
@@ -392,7 +388,6 @@ export function SparePartsPage() {
   useEffect(() => {
     loadInventory().catch((error) => setError(error instanceof Error ? error.message : "Couldn’t load inventory. Please reload this page.")).finally(() => setInventoryLoading(false));
     api.workOrders().then(setWorkOrders).catch(console.error);
-    api.spareSyncSettings().then(setSyncSettings).catch(console.error);
   }, []);
 
   useEffect(() => {
@@ -505,6 +500,11 @@ export function SparePartsPage() {
   }, [cameraOpen]);
 
   const categories = useMemo(() => [...new Set(parts.map((part) => part.category).filter(Boolean))].sort(), [parts]);
+  const supplierNames = useMemo(
+    () => [...new Set(parts.flatMap((part) => [part.supplier, part.supplier1, part.supplier2, part.supplier3]).map((name) => name.trim()).filter(Boolean))].sort(),
+    [parts]
+  );
+  const existingItemNos = useMemo(() => new Set(parts.map((part) => part.itemNo.toUpperCase())), [parts]);
   const activeWorkOrders = useMemo(() => workOrders.filter(canIssueAgainst), [workOrders]);
   const tierCounts = useMemo(() => {
     const counts: Record<StockTier, number> = { out: 0, low: 0, nomin: 0, ok: 0, inactive: 0 };
@@ -576,7 +576,14 @@ export function SparePartsPage() {
       const key = part.category || "Uncategorised";
       groups.set(key, [...(groups.get(key) || []), part]);
     });
-    return [...groups.entries()].map(([name, items]) => {
+    const recentRank = (itemNo: string) => {
+      const index = recentlyAdded.indexOf(itemNo);
+      return index === -1 ? Number.MAX_SAFE_INTEGER : index;
+    };
+    return [...groups.entries()].map(([name, unordered]) => {
+      const items = recentlyAdded.length
+        ? [...unordered].sort((first, second) => recentRank(first.itemNo) - recentRank(second.itemNo))
+        : unordered;
       const counts: Record<StockTier, number> = { out: 0, low: 0, nomin: 0, ok: 0, inactive: 0 };
       items.forEach((part) => { counts[stockTier(part)] += 1; });
       return { name, items, counts };
@@ -585,7 +592,7 @@ export function SparePartsPage() {
         ? (second.counts.out + second.counts.low) - (first.counts.out + first.counts.low) || first.name.localeCompare(second.name)
         : first.name.localeCompare(second.name)
     );
-  }, [filteredParts, sort]);
+  }, [filteredParts, sort, recentlyAdded]);
 
   // Browsing everything starts collapsed; any narrowing filter opens the cards.
   const groupsOpenByDefault = Boolean(search.trim() || gapFilter || tierFilter !== "active" || category !== "all");
@@ -707,10 +714,16 @@ export function SparePartsPage() {
       setIssuePart((current) => (current ? move(current) : current));
     };
     shift(delta);
+    const settle = markPending(itemNo);
+    return { settle, undo: () => { shift(-delta); settle(); } };
+  }
+
+  /** Flags a part as waiting on the server; the returned function clears it (once). */
+  function markPending(itemNo: string) {
     pendingRef.current.set(itemNo, (pendingRef.current.get(itemNo) || 0) + 1);
     setPendingItems(new Set(pendingRef.current.keys()));
     let settled = false;
-    const settle = () => {
+    return () => {
       if (settled) return;
       settled = true;
       const left = (pendingRef.current.get(itemNo) || 1) - 1;
@@ -718,12 +731,113 @@ export function SparePartsPage() {
       else pendingRef.current.delete(itemNo);
       setPendingItems(new Set(pendingRef.current.keys()));
     };
-    return { settle, undo: () => { shift(-delta); settle(); } };
   }
 
-  /** Background refreshes must not overwrite a stock number that is still being saved. */
-  function keepPendingStock<T extends SparePart>(fresh: T, local: SparePart | null | undefined): T {
-    return local && pendingRef.current.has(fresh.itemNo) ? { ...fresh, currentStock: local.currentStock } : fresh;
+  /** Background refreshes must not overwrite a part that is still being saved. */
+  function keepPendingPart<T extends SparePart>(fresh: T, local: SparePart | null | undefined): T {
+    if (!local || !pendingRef.current.has(fresh.itemNo)) return fresh;
+    const { suppliers: _suppliers, movements: _movements, ...fields } = local as SparePart & Partial<SparePartDetail>;
+    return { ...fresh, ...fields };
+  }
+
+  function partFieldsFromForm(values: PartFormValues, original?: SparePart) {
+    const name = values.description.trim();
+    return {
+      category: values.category.trim().toUpperCase(),
+      // Editing renames the short name people search by; the masterlist's long description stays.
+      description: original?.description || name,
+      searchName: name,
+      uom: values.uom.trim() || "Pcs",
+      price: Number(values.price || 0),
+      partRank: values.partRank,
+      stockRank: values.stockRank,
+      minStock: Number(values.minStock || 0),
+      maxStock: Number(values.maxStock || 0),
+      supplier: values.supplier.trim(),
+      leadTime: values.leadTime.trim(),
+      active: values.active
+    };
+  }
+
+  function openPartForm(request: PartFormRequest) {
+    setError("");
+    setPartForm(request);
+  }
+
+  async function savePartForm(values: PartFormValues) {
+    const request = partForm;
+    if (!currentUser || !request) return;
+    setPartForm(null);
+    setError("");
+    setMessage("");
+
+    if (request.mode === "create") {
+      const fields = partFieldsFromForm(values);
+      const openingStock = Number(values.openingStock || 0);
+      const timestamp = new Date().toISOString();
+      const draft: SparePart = {
+        ...fields,
+        itemNo: values.itemNo,
+        no: null,
+        status: "ACTIVE",
+        openingStock,
+        currentStock: openingStock,
+        source: "app",
+        supplier1: fields.supplier,
+        supplier2: "",
+        supplier3: "",
+        active: true,
+        createdAt: timestamp,
+        updatedAt: timestamp
+      };
+      // Optimistic: the part shows in its category card at once, marked "Saving…".
+      setParts((current) => [draft, ...current]);
+      setRecentlyAdded((current) => [draft.itemNo, ...current.filter((itemNo) => itemNo !== draft.itemNo)]);
+      setGroupOpen((current) => ({ ...current, [draft.category]: true }));
+      const settle = markPending(draft.itemNo);
+      try {
+        const saved = await api.createSparePart({ ...fields, actorId: currentUser.id, itemNo: draft.itemNo, openingStock });
+        settle();
+        setParts((current) => current.map((part) => (part.itemNo === draft.itemNo ? saved : part)));
+        setMessage(`Added ${saved.itemNo} to ${saved.category}.`);
+      } catch (saveError) {
+        settle();
+        setParts((current) => current.filter((part) => part.itemNo !== draft.itemNo));
+        setRecentlyAdded((current) => current.filter((itemNo) => itemNo !== draft.itemNo));
+        setPartForm({ ...request, values, error: `Not added. ${saveError instanceof Error ? saveError.message : "Unable to add the part."}` });
+      }
+      return;
+    }
+
+    const original = parts.find((part) => part.itemNo === request.part.itemNo) || request.part;
+    const fields = partFieldsFromForm(values, original);
+    const status = fields.active === original.active ? original.status : fields.active ? "ACTIVE" : "NON ACTIVE";
+    const changes = { ...fields, status, supplier1: original.supplier1 && original.supplier1 !== original.supplier ? original.supplier1 : fields.supplier };
+    const restore = {
+      category: original.category, description: original.description, searchName: original.searchName, uom: original.uom,
+      price: original.price, partRank: original.partRank, stockRank: original.stockRank, minStock: original.minStock,
+      maxStock: original.maxStock, supplier: original.supplier, supplier1: original.supplier1, leadTime: original.leadTime,
+      status: original.status, active: original.active
+    };
+    const patch = (values: Partial<SparePart>) => {
+      setParts((current) => current.map((part) => (part.itemNo === original.itemNo ? { ...part, ...values } : part)));
+      setDetail((current) => (current?.itemNo === original.itemNo ? { ...current, ...values } : current));
+    };
+    // Optimistic: every view shows the new details while the save runs.
+    patch(changes);
+    const settle = markPending(original.itemNo);
+    try {
+      const saved = await api.updateSparePart(original.itemNo, { ...fields, actorId: currentUser.id });
+      settle();
+      const { suppliers: _suppliers, movements: _movements, ...savedFields } = saved;
+      patch(savedFields);
+      setDetail((current) => (current?.itemNo === saved.itemNo ? saved : current));
+      setMessage(`Saved ${saved.itemNo}.`);
+    } catch (saveError) {
+      settle();
+      patch(restore);
+      setPartForm({ ...request, values, error: `Not saved, details restored. ${saveError instanceof Error ? saveError.message : "Unable to save the part."}` });
+    }
   }
 
   async function refreshAfterFailure(itemNo: string) {
@@ -790,122 +904,6 @@ export function SparePartsPage() {
         title: "Issue failed",
         detail: issueMessage
       }, 4200);
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function saveSyncSettings(event: FormEvent) {
-    event.preventDefault();
-    if (!currentUser) {
-      return;
-    }
-
-    setBusy("settings");
-    setError("");
-    setMessage("");
-    try {
-      const nextSettings = await api.updateSpareSyncSettings({
-        actorId: currentUser.id,
-        scriptUrl: syncSettings.scriptUrl,
-        token: syncToken || undefined,
-        masterSheetName: syncSettings.masterSheetName,
-        supplierSheetName: syncSettings.supplierSheetName,
-        movementSheetName: syncSettings.movementSheetName
-      });
-      setSyncSettings(nextSettings);
-      setSyncConfigured(nextSettings.configured);
-      setSyncToken("");
-      setMessage("Sheet sync settings saved.");
-    } catch (settingsError) {
-      setError(settingsError instanceof Error ? settingsError.message : "Unable to save sheet sync settings.");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function importParts(event: FormEvent) {
-    event.preventDefault();
-    if (!currentUser) {
-      return;
-    }
-
-    setBusy("import");
-    setError("");
-    setMessage("");
-    try {
-      const result = await api.importSpareParts({
-        actorId: currentUser.id,
-        masterText,
-        supplierText
-      });
-      setMasterText("");
-      setSupplierText("");
-      setParts(result.inventory.parts);
-      setSummary(result.inventory.summary);
-      setRecentMovements(result.inventory.recentMovements);
-      setSuppliersCount(result.inventory.suppliers.length);
-      setSyncConfigured(result.inventory.syncConfigured);
-      setMessage(`${result.importedParts} parts imported, ${result.updatedParts} updated, ${result.importedSuppliers} suppliers loaded.`);
-      if (result.errors.length > 0) {
-        setError(result.errors.slice(0, 4).join(" "));
-      }
-    } catch (importError) {
-      setError(importError instanceof Error ? importError.message : "Unable to import spare parts.");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function pullFromSheet() {
-    if (!currentUser) {
-      return;
-    }
-
-    setBusy("pull");
-    setError("");
-    setMessage("");
-    try {
-      const result = await api.pullSparePartsFromSheet(currentUser.id);
-      if (result.inventory) {
-        setParts(result.inventory.parts);
-        setSummary(result.inventory.summary);
-        setRecentMovements(result.inventory.recentMovements);
-        setSuppliersCount(result.inventory.suppliers.length);
-        setSyncConfigured(result.inventory.syncConfigured);
-      }
-      setMessage(result.message);
-      if (!result.ok) {
-        setError(result.errors.join(" "));
-      }
-    } catch (syncError) {
-      setError(syncError instanceof Error ? syncError.message : "Unable to sync from Google Sheet.");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function retrySync() {
-    if (!currentUser) {
-      return;
-    }
-
-    setBusy("retry");
-    setError("");
-    setMessage("");
-    try {
-      const result = await api.retrySpareSync(currentUser.id);
-      if (result.inventory) {
-        setParts(result.inventory.parts);
-        setSummary(result.inventory.summary);
-        setRecentMovements(result.inventory.recentMovements);
-      }
-      setMessage(result.message);
-      if (!result.ok) {
-        setError(result.errors.join(" "));
-      }
-    } catch (retryError) {
-      setError(retryError instanceof Error ? retryError.message : "Unable to retry sync.");
     } finally {
       setBusy("");
     }
@@ -978,7 +976,6 @@ export function SparePartsPage() {
       { to: "/spare-parts", label: "Dashboard", tabView: "dashboard" as SpareView, Icon: Warehouse },
       { to: "/spare-parts/inventory", label: "Inventory", tabView: "inventory" as SpareView, Icon: Package },
       { to: "/spare-parts/scanner", label: "QR Scanner", tabView: "scanner" as SpareView, Icon: QrCode },
-      ...(canManage ? [{ to: "/spare-parts/setup", label: "Sheet Setup", tabView: "setup" as SpareView, Icon: Settings2 }] : [])
     ];
 
     return (
@@ -1249,7 +1246,7 @@ export function SparePartsPage() {
             <span className="issue-progress-ring" aria-hidden="true" />
             <div>
               <strong>Updating stock movement</strong>
-              <span>Recording deduction, work order link, and sheet sync status.</span>
+              <span>Recording the deduction and linking it to the work order.</span>
               <em aria-hidden="true"><i /></em>
             </div>
           </div>
@@ -1387,15 +1384,24 @@ export function SparePartsPage() {
                         <strong className="all-good">Nothing to reorder</strong>
                       </span>
                     )}
+                    <div className="category-card-actions">
+                    {canManage ? (
+                      <button type="button" className="ghost-button" onClick={() => openPartForm({ mode: "create", category: group.name })}>
+                        <Plus size={16} aria-hidden="true" />
+                        Add item
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="ghost-button"
+                      title="Download this category's reorder list as CSV"
                       disabled={!reorder.length}
                       onClick={() => downloadText(`reorder-${group.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${new Date().toISOString().slice(0, 10)}.csv`, `\ufeff${reorderCsv(reorder)}`, "text/csv;charset=utf-8")}
                     >
                       <Download size={16} aria-hidden="true" />
                       Export list
                     </button>
+                    </div>
                   </div>
 
                   {open ? (
@@ -1414,6 +1420,7 @@ export function SparePartsPage() {
                             part={part}
                             showCategory={false}
                             pending={pendingItems.has(part.itemNo)}
+                            isNew={recentlyAdded.includes(part.itemNo)}
                             onIssue={canIssue ? () => { chooseIssuePart(part); navigate("/spare-parts/scanner"); } : undefined}
                           />
                         ))}
@@ -1436,115 +1443,6 @@ export function SparePartsPage() {
     );
   }
 
-  function renderSetupPanel() {
-    if (!canManage) {
-      return <p className="quiet-panel">Executive or admin access is required.</p>;
-    }
-
-    return (
-      <div className="spare-setup-grid">
-        <section className="section-panel spare-import-panel">
-          <div className="section-header">
-            <div>
-              <h2>Apps Script Bridge</h2>
-              <span>{syncSettings.configured ? "Configured" : "Not configured"}</span>
-            </div>
-            <Settings2 size={20} aria-hidden="true" />
-          </div>
-          <form onSubmit={saveSyncSettings}>
-            <label>
-              Apps Script URL
-              <input
-                value={syncSettings.scriptUrl}
-                onChange={(event) => setSyncSettings({ ...syncSettings, scriptUrl: event.target.value })}
-                placeholder="https://script.google.com/macros/s/..."
-              />
-            </label>
-            <label>
-              Sync token
-              <input
-                type="password"
-                value={syncToken}
-                onChange={(event) => setSyncToken(event.target.value)}
-                placeholder={syncSettings.hasToken ? "Token saved; leave blank to keep" : "Sync token"}
-              />
-            </label>
-            <div className="sheet-name-grid">
-              <label>
-                Master sheet
-                <input value={syncSettings.masterSheetName} onChange={(event) => setSyncSettings({ ...syncSettings, masterSheetName: event.target.value })} />
-              </label>
-              <label>
-                Supplier sheet
-                <input value={syncSettings.supplierSheetName} onChange={(event) => setSyncSettings({ ...syncSettings, supplierSheetName: event.target.value })} />
-              </label>
-              <label>
-                Movement sheet
-                <input value={syncSettings.movementSheetName} onChange={(event) => setSyncSettings({ ...syncSettings, movementSheetName: event.target.value })} />
-              </label>
-            </div>
-            <div className="spare-sync-actions">
-              <button type="submit" disabled={busy === "settings"}>
-                <CheckCircle2 size={16} aria-hidden="true" />
-                {busy === "settings" ? "Saving" : "Save Settings"}
-              </button>
-              <button type="button" onClick={pullFromSheet} disabled={busy === "pull" || !syncSettings.configured}>
-                <RefreshCw size={16} aria-hidden="true" />
-                {busy === "pull" ? "Syncing" : "Pull Sheet"}
-              </button>
-              <button type="button" onClick={retrySync} disabled={busy === "retry" || summary.unsyncedMovements === 0}>
-                <RefreshCw size={16} aria-hidden="true" />
-                {busy === "retry" ? "Retrying" : "Retry Sync"}
-              </button>
-            </div>
-          </form>
-        </section>
-
-        <section className="section-panel spare-import-panel">
-          <div className="section-header">
-            <div>
-              <h2>Sheet Import</h2>
-              <span>Masterlist and supplier data</span>
-            </div>
-            <FileSpreadsheet size={20} aria-hidden="true" />
-          </div>
-          <form onSubmit={importParts}>
-            <label>
-              Masterlist
-              <textarea
-                value={masterText}
-                onChange={(event) => setMasterText(event.target.value)}
-                rows={8}
-                placeholder={"NO\tCATEGORY\tITEM NAME\tITEM NO.\tOUM\tPRICE(RM)\tPART RANK\tSTATUS\tSTOCK RANK\tMIN\tMAX\tSEARCH NAME\tOPENING"}
-              />
-            </label>
-            <label>
-              Supplier info
-              <textarea
-                value={supplierText}
-                onChange={(event) => setSupplierText(event.target.value)}
-                rows={6}
-                placeholder={"SUPPLIER\nKANAI JUYO KOGYO CO., LTD\nYIK BEE TRADING SDN. BHD."}
-              />
-            </label>
-            <div className="spare-sync-actions">
-              <button type="submit" disabled={!masterText.trim() || busy === "import"}>
-                <FileSpreadsheet size={16} aria-hidden="true" />
-                {busy === "import" ? "Importing" : "Import"}
-              </button>
-              <button type="button" onClick={() => {
-                setMasterText("");
-                setSupplierText("");
-              }}>
-                Clear
-              </button>
-            </div>
-          </form>
-        </section>
-      </div>
-    );
-  }
-
   function renderDetailPanel() {
     if (!detail) {
       return inventoryLoading ? <PageSkeleton label="Loading spare part" compact /> : <p className="quiet-panel">Select a spare part from the inventory register.</p>;
@@ -1557,7 +1455,12 @@ export function SparePartsPage() {
             <h2>{detail.itemNo}</h2>
             <span>{detail.searchName || detail.description}</span>
           </div>
-          <Package size={20} aria-hidden="true" />
+          {canManage ? (
+            <button type="button" className="ghost-button" onClick={() => openPartForm({ mode: "edit", part: detail })} disabled={pendingItems.has(detail.itemNo)}>
+              <Pencil size={16} aria-hidden="true" />
+              Edit details
+            </button>
+          ) : <Package size={20} aria-hidden="true" />}
         </div>
 
         <div className={`detail-stock tier-${stockTier(detail)} ${pendingItems.has(detail.itemNo) ? "is-pending" : ""}`} aria-busy={pendingItems.has(detail.itemNo) || undefined}>
@@ -1791,14 +1694,14 @@ export function SparePartsPage() {
               <section className="section-panel data-gap-panel">
                 <div className="section-header">
                   <div>
-                    <h2>Masterlist gaps</h2>
-                    <span>Active parts missing details. Fix them in the sheet, then pull.</span>
+                    <h2>Missing details</h2>
+                    <span>Active parts with gaps. Open a part and choose Edit details to fill them in.</span>
                   </div>
-                  <FileSpreadsheet size={20} aria-hidden="true" />
+                  <ClipboardList size={20} aria-hidden="true" />
                 </div>
                 <div className="data-gap-list">
                   <Link to="/spare-parts/inventory?show=nomin">
-                    <span><strong>Out, no minimum</strong><small>Set a minimum, or mark the part NON ACTIVE</small></span>
+                    <span><strong>Out, no minimum</strong><small>Set a minimum, or mark the part inactive</small></span>
                     <b>{numberText(tierCounts.nomin)}</b>
                   </Link>
                   {gapCounts.map(({ gap, count }) => (
@@ -1818,7 +1721,7 @@ export function SparePartsPage() {
     );
   }
 
-  const title = technicianMode ? "Parts" : view === "setup" ? "Spare Sheet Setup" : view === "scanner" ? "Spare Part Issue" : view === "inventory" || view === "detail" ? "Spare Inventory" : "Spare Parts";
+  const title = technicianMode ? "Parts" : view === "scanner" ? "Spare Part Issue" : view === "inventory" || view === "detail" ? "Spare Inventory" : "Spare Parts";
 
   return (
     <section className={`page-stack spare-page spare-view-${view} ${technicianMode ? "technician-spare-page" : ""}`}>
@@ -1828,16 +1731,27 @@ export function SparePartsPage() {
           <h1>{title}</h1>
           {technicianMode ? <p className="tech-parts-page-intro">Find a part, link it to your job, and keep a clear record.</p> : null}
         </div>
-        {!technicianMode && !inventoryLoading ? (
-          <span className={`sync-chip ${syncConfigured ? "ready" : "offline"}`}>
-            <RefreshCw size={16} aria-hidden="true" />
-            {syncConfigured ? "Sheet sync ready" : "Sheet sync off"}
-          </span>
+        {canManage && !technicianMode && view !== "scanner" ? (
+          <button type="button" className="add-part-button" onClick={() => openPartForm({ mode: "create", category: category !== "all" ? category : "" })}>
+            <Plus size={18} aria-hidden="true" />
+            Add part
+          </button>
         ) : null}
       </div>
 
       {renderTabs()}
       {technicianMode ? renderTechnicianTabs() : null}
+      {partForm ? (
+        <SparePartForm
+          key={partForm.mode === "edit" ? `edit-${partForm.part.itemNo}-${partForm.error || ""}` : `create-${partForm.error || ""}`}
+          request={partForm}
+          categories={categories}
+          suppliers={supplierNames}
+          existingItemNos={existingItemNos}
+          onSubmit={(values) => void savePartForm(values)}
+          onClose={() => setPartForm(null)}
+        />
+      ) : null}
       {renderIssueFeedback()}
       {message ? <p className="success-line">{message}</p> : null}
       {error ? <p className="error-line" role="alert">{error}</p> : null}
@@ -1858,7 +1772,6 @@ export function SparePartsPage() {
           {!technicianMode ? <div className="spare-scanner-recent">{renderRecentMovementPanel()}</div> : null}
         </div>
       ) : null}
-      {view === "setup" ? renderSetupPanel() : null}
     </section>
   );
 }
