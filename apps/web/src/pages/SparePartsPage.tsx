@@ -16,6 +16,7 @@ import {
   ClipboardCopy,
   Download,
   ExternalLink,
+  ArrowLeft,
   ClipboardList,
   Pencil,
   History,
@@ -233,6 +234,10 @@ export function SparePartsPage() {
   const [parts, setParts] = useState<SparePart[]>([]);
   const [workOrders, setWorkOrders] = useState<WorkOrder[]>([]);
   const [detail, setDetail] = useState<SparePartDetail | null>(null);
+  // True while the full record (suppliers, history) loads behind a part shown from the list.
+  const [detailSyncing, setDetailSyncing] = useState(false);
+  const routeItemRef = useRef(routeItemNo);
+  routeItemRef.current = routeItemNo;
   const [summary, setSummary] = useState({
     totalParts: 0,
     lowStock: 0,
@@ -367,6 +372,8 @@ export function SparePartsPage() {
 
   async function loadDetail(itemNo: string) {
     const nextDetail = await api.sparePart(itemNo);
+    // Opening another part while this one loads: drop the late answer.
+    if (routeItemRef.current !== itemNo) return;
     setDetail((current) => keepPendingPart(nextDetail, current));
     if (issueRoute) {
       setIssuePart((current) => keepPendingPart(nextDetail, current));
@@ -404,9 +411,17 @@ export function SparePartsPage() {
       return;
     }
 
-    loadDetail(routeItemNo).catch((loadError) => {
-      setError(loadError instanceof Error ? loadError.message : "Unable to load spare part.");
-    });
+    // Show what the list already knows straight away; suppliers and history fill in after.
+    const known = parts.find((part) => part.itemNo === routeItemNo);
+    setDetail((current) => (current?.itemNo === routeItemNo ? current : known ? { ...known, suppliers: [], movements: [] } : null));
+    setDetailSyncing(true);
+    loadDetail(routeItemNo)
+      .catch((loadError) => {
+        setError(loadError instanceof Error ? loadError.message : "Unable to load spare part.");
+      })
+      .finally(() => {
+        if (routeItemRef.current === routeItemNo) setDetailSyncing(false);
+      });
   }, [routeItemNo, issueRoute]);
 
   useEffect(() => {
@@ -1331,7 +1346,7 @@ export function SparePartsPage() {
             <span>{tierFilter !== "active" ? `Nothing is "${tierLabel[tierFilter as StockTier]}" with these filters. Try All active.` : "Try the item number or fewer words."}</span>
           </div>
         ) : (
-          <div className="category-cards">
+          <div className="category-cards ds-stagger">
             {partGroups.map((group) => {
               const open = groupOpen[group.name] ?? (groupsOpenByDefault || partGroups.length === 1);
               const shown = groupShown[group.name] ?? groupPageSize;
@@ -1443,13 +1458,24 @@ export function SparePartsPage() {
     );
   }
 
+  // history.state.idx is set by react-router; 0 means this page was opened directly (QR link, new tab).
+  const canGoBack = Number(window.history.state?.idx) > 0;
+  function goBackFromDetail() {
+    if (canGoBack) navigate(-1);
+    else navigate("/spare-parts/inventory", { replace: true });
+  }
+
   function renderDetailPanel() {
     if (!detail) {
-      return inventoryLoading ? <PageSkeleton label="Loading spare part" compact /> : <p className="quiet-panel">Select a spare part from the inventory register.</p>;
+      return inventoryLoading || detailSyncing ? <PageSkeleton label="Loading spare part" compact /> : <p className="quiet-panel">Select a spare part from the inventory register.</p>;
     }
 
     return (
-      <section className="section-panel spare-detail-panel">
+      <section className="section-panel spare-detail-panel ds-stagger">
+        <button type="button" className="spare-back-button" onClick={goBackFromDetail}>
+          <ArrowLeft size={18} aria-hidden="true" />
+          {canGoBack ? "Back" : "Back to inventory"}
+        </button>
         <div className="section-header">
           <div>
             <h2>{detail.itemNo}</h2>
@@ -1533,7 +1559,9 @@ export function SparePartsPage() {
 
         <div className="supplier-list">
           <h3>Suppliers</h3>
-          {detail.suppliers.length === 0 ? (
+          {detail.suppliers.length === 0 && detailSyncing ? (
+            <span className="spare-line-skeleton" aria-label="Loading suppliers"><i /><i /></span>
+          ) : detail.suppliers.length === 0 ? (
             <p>No supplier rows matched.</p>
           ) : (
             detail.suppliers.slice(0, 5).map((supplier) => (
@@ -1550,7 +1578,9 @@ export function SparePartsPage() {
             <History size={16} aria-hidden="true" />
             Movement History
           </h3>
-          {detail.movements.length === 0 ? (
+          {detail.movements.length === 0 && detailSyncing ? (
+            <span className="spare-line-skeleton" aria-label="Loading movement history"><i /><i /><i /></span>
+          ) : detail.movements.length === 0 ? (
             <p>No movements yet.</p>
           ) : (
             detail.movements.slice(0, 20).map((movement) => (
@@ -1571,7 +1601,7 @@ export function SparePartsPage() {
 
   function renderRecentMovementPanel() {
     return (
-      <section className="section-panel spare-detail-panel">
+      <section className="section-panel spare-detail-panel spare-side-panel">
         <div className="section-header">
           <div>
             <h2>Recent Movement</h2>
@@ -1606,35 +1636,34 @@ export function SparePartsPage() {
   function renderDashboard() {
     if (inventoryLoading) return <PageSkeleton label="Loading spare parts" compact />;
     const shortTiers: StockTier[] = ["out", "low", "nomin", "ok"];
-    const headline = tierCounts.out + tierCounts.low === 0
-      ? "Nothing needs reordering right now."
-      : `${plural(tierCounts.out, "part is", "parts are")} out of stock and ${plural(tierCounts.low, "is", "are")} below minimum.`;
     const preview = reorderParts.slice(0, 10);
 
     return (
       <>
-        <section className="section-panel store-health">
-          <h2>{headline}</h2>
-          <p>
-            Out of {numberText(activeCount)} active parts, worth {money.format(summary.totalValue)} on the shelf.
-            {tierCounts.inactive > 0 ? ` ${numberText(tierCounts.inactive)} inactive parts are left out of these numbers.` : ""}
-          </p>
-          <div className="health-bar" role="img" aria-label={shortTiers.map((tier) => `${tierLabel[tier]} ${tierCounts[tier]}`).join(", ")}>
-            {shortTiers.map((tier) => tierCounts[tier] > 0 ? (
-              <i key={tier} className={`tier-${tier}`} style={{ flexGrow: tierCounts[tier] }} />
-            ) : null)}
-          </div>
-          <ul className="health-legend">
+        <section className="section-panel store-health" aria-labelledby="store-health-title">
+          <h2 id="store-health-title" className="sr-only">Stock status</h2>
+          <ul className="health-figures ds-stagger">
             {shortTiers.map((tier) => (
               <li key={tier}>
-                <Link to={`/spare-parts/inventory?show=${tier}`} className={`tier-${tier}`}>
-                  <span className="legend-swatch" aria-hidden="true" />
+                <Link to={`/spare-parts/inventory?show=${tier}`} className={`health-figure tier-${tier}`}>
                   <strong>{numberText(tierCounts[tier])}</strong>
-                  {tierLabel[tier]}
+                  <span><i className="legend-swatch" aria-hidden="true" />{tierLabel[tier]}</span>
                 </Link>
               </li>
             ))}
           </ul>
+          <div className="health-bar" aria-hidden="true">
+            {shortTiers.map((tier) => tierCounts[tier] > 0 ? (
+              <i key={tier} className={`tier-${tier}`} style={{ flexGrow: tierCounts[tier] }} />
+            ) : null)}
+          </div>
+          <dl className="health-totals">
+            <div><dt>Active parts</dt><dd>{numberText(activeCount)}</dd></div>
+            <div><dt>Stock value</dt><dd>{money.format(summary.totalValue)}</dd></div>
+            {tierCounts.inactive > 0 ? (
+              <div><dt>Inactive, not counted</dt><dd><Link to="/spare-parts/inventory?show=inactive">{numberText(tierCounts.inactive)}</Link></dd></div>
+            ) : null}
+          </dl>
         </section>
 
         <div className="spare-dashboard-grid">

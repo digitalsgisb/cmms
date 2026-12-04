@@ -548,19 +548,6 @@ a.category-urgent:hover strong { color: var(--maroon); text-decoration: underlin
 /* --- Dashboard: store health ---------------------------------------------- */
 .store-health { display: grid; gap: 14px; }
 
-.store-health h2 {
-  max-width: 28ch;
-  margin: 0;
-  color: var(--ink);
-  font-size: clamp(22px, 2.6vw, 30px);
-  font-weight: 800;
-  line-height: 1.15;
-  letter-spacing: -0.015em;
-  text-wrap: balance;
-}
-
-.store-health > p { max-width: 70ch; margin: 0; color: var(--muted); }
-
 .health-bar {
   display: flex;
   gap: 3px;
@@ -576,27 +563,6 @@ a.category-urgent:hover strong { color: var(--maroon); text-decoration: underlin
 }
 
 @keyframes healthGrow { from { transform: scaleX(0); opacity: .4; } to { transform: scaleX(1); opacity: 1; } }
-
-.health-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.health-legend a {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 4px 0;
-  color: var(--ink-soft);
-  font-size: 13.5px;
-}
-
-.health-legend a:hover { color: var(--maroon); text-decoration: underline; }
-.health-legend strong { color: var(--ink); font-size: 15px; }
 
 .legend-swatch {
   align-self: center;
@@ -741,3 +707,140 @@ a.category-urgent:hover strong { color: var(--maroon); text-decoration: underlin
 }
 
 .part-row.is-new > a { background: oklch(98.5% .015 155); }
+
+/* Back from part details to wherever the user came from */
+.spare-back-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  margin: -6px 0 10px -10px;
+  padding: 0 12px 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--maroon);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.spare-back-button:hover { background: rgba(122, 22, 38, .07); }
+.spare-back-button:focus-visible { outline: 2px solid var(--maroon); outline-offset: 2px; }
+
+/* --- Dashboard: stock status as plain numbers ------------------------------ */
+.health-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.health-figure {
+  display: grid;
+  gap: 4px;
+  height: 100%;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--tier);
+  border-radius: var(--radius-control);
+  background: var(--panel-soft);
+  color: var(--ink-soft);
+}
+.health-figure strong {
+  color: var(--ink);
+  font-size: clamp(28px, 3.4vw, 40px);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.health-figure.tier-out strong { color: var(--tier-out); }
+.health-figure span { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; }
+.health-figure:hover { border-color: var(--tier); background: var(--panel-solid); }
+.health-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 28px;
+  margin: 0;
+}
+.health-totals div { display: flex; align-items: baseline; gap: 8px; }
+.health-totals dt { color: var(--muted); font-size: 13.5px; }
+.health-totals dd { margin: 0; color: var(--ink); font-size: 16px; font-weight: 800; }
+.health-totals a { color: inherit; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+@media (max-width: 720px) {
+  .health-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* --- Motion: ease-in-out reveals, staggered -------------------------------- */
+/* Part details and the side panel enter piece by piece (ds-stagger on the panel);
+   rows that arrive later (history, suppliers, an opened category) fade in after them. */
+.spare-side-panel > * { animation: ds-item-in var(--motion-normal) var(--ease-in-out) both; }
+.spare-side-panel > :nth-child(2) { animation-delay: 90ms; }
+.spare-side-panel .movement-list > article,
+.spare-detail-panel :is(.movement-list, .supplier-list) > article,
+.category-card-body .part-list > * {
+  animation: ds-item-in var(--motion-normal) var(--ease-in-out) both;
+}
+:is(.movement-list, .supplier-list, .part-list) > :nth-child(2) { animation-delay: calc(1 * var(--stagger-step)); }
+:is(.movement-list, .supplier-list, .part-list) > :nth-child(3) { animation-delay: calc(2 * var(--stagger-step)); }
+:is(.movement-list, .supplier-list, .part-list) > :nth-child(4) { animation-delay: calc(3 * var(--stagger-step)); }
+:is(.movement-list, .supplier-list, .part-list) > :nth-child(5) { animation-delay: calc(4 * var(--stagger-step)); }
+:is(.movement-list, .supplier-list, .part-list) > :nth-child(6) { animation-delay: calc(5 * var(--stagger-step)); }
+:is(.movement-list, .supplier-list, .part-list) > :nth-child(7) { animation-delay: calc(6 * var(--stagger-step)); }
+:is(.movement-list, .supplier-list, .part-list) > :nth-child(8) { animation-delay: calc(7 * var(--stagger-step)); }
+:is(.movement-list, .supplier-list, .part-list) > :nth-child(9) { animation-delay: calc(8 * var(--stagger-step)); }
+:is(.movement-list, .supplier-list, .part-list) > :nth-child(10) { animation-delay: calc(9 * var(--stagger-step)); }
+/* Rows past the first screen (Show more) come in together, without waiting. */
+:is(.movement-list, .supplier-list, .part-list) > :nth-child(n+11) { animation-delay: 0ms; }
+.health-figures > * { animation-delay: calc(var(--ds-i, 0) * var(--stagger-step) + 40ms); }
+
+/* Placeholder lines while suppliers and history load behind an instantly shown part. */
+.spare-line-skeleton { display: grid; gap: 8px; }
+.spare-line-skeleton i {
+  display: block;
+  height: 44px;
+  border-radius: var(--radius-control);
+  background: linear-gradient(90deg, var(--surface-loading), var(--panel-soft), var(--surface-loading)) 0 0 / 200% 100%;
+  animation: spareShimmer 1.4s var(--ease-in-out-soft) infinite;
+}
+.spare-line-skeleton i:nth-child(2) { width: 82%; }
+.spare-line-skeleton i:nth-child(3) { width: 64%; }
+@keyframes spareShimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+/* --- Liquid glass: only on surfaces that float over the page ---------------- */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  /* Dense form: frosted but mostly opaque so labels stay easy to read. */
+  .part-form-dialog {
+    --glass-tint: oklch(99% .006 15 / .9);
+    --glass-tint-deep: oklch(99% .006 15 / .82);
+    background: linear-gradient(180deg, var(--glass-tint), var(--glass-tint-deep));
+    border-color: var(--glass-edge);
+    box-shadow: var(--glass-specular), var(--elevation-float);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  }
+  .part-form-dialog::backdrop {
+    background: oklch(22% .04 20 / .28);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+  }
+  .spare-page .issue-feedback-toast {
+    background: linear-gradient(180deg, oklch(99% .006 15 / .78), oklch(99% .006 15 / .62));
+    box-shadow: var(--glass-specular), var(--elevation-float);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .part-form-dialog, .spare-page .issue-feedback-toast { background: var(--glass-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .part-form-dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spare-side-panel > *,
+  .spare-side-panel .movement-list > article,
+  .spare-detail-panel :is(.movement-list, .supplier-list) > article,
+  .category-card-body .part-list > *,
+  .spare-page .ds-stagger > *,
+  .spare-line-skeleton i { animation: none; }
+}
