@@ -276,6 +276,14 @@ export function Layout() {
     return () => { document.removeEventListener("keydown", close); document.removeEventListener("mousedown", outside); };
   }, []);
 
+  function openNotification(notification: NotificationRecord) {
+    setPanelOpen(false);
+    if (notification.readAt) return;
+    const readAt = new Date().toISOString();
+    setNotifications((items) => items.map((item) => item.id === notification.id ? { ...item, readAt } : item));
+    api.markNotificationRead(notification.id).catch(console.error);
+  }
+
   async function markAllRead() {
     if (!currentUser) {
       return;
@@ -343,10 +351,17 @@ export function Layout() {
                       <p>No notifications yet.</p>
                     ) : (
                       notifications.slice(0, 8).map((notification) => (
-                        <div key={notification.id} className={`notification-item ${notification.readAt ? "" : "unread"}`}>
-                          {notification.workOrderId ? <NavLink to={`/work-orders/${notification.workOrderId}`}><strong>{notification.title}</strong></NavLink> : <strong>{notification.title}</strong>}
-                          <span>{notification.body}</span>
-                        </div>
+                        notification.workOrderId ? (
+                          <Link key={notification.id} className={`notification-item notification-item-link ${notification.readAt ? "" : "unread"}`} to={`/work-orders/${encodeURIComponent(notification.workOrderId)}`} onClick={() => openNotification(notification)}>
+                            <strong>{notification.title}</strong>
+                            <span>{notification.body}</span>
+                          </Link>
+                        ) : (
+                          <div key={notification.id} className={`notification-item ${notification.readAt ? "" : "unread"}`}>
+                            <strong>{notification.title}</strong>
+                            <span>{notification.body}</span>
+                          </div>
+                        )
                       ))
                     )}
                   </div>
@@ -672,10 +687,17 @@ export function Layout() {
                       <p>No notifications yet.</p>
                     ) : (
                       notifications.slice(0, 8).map((notification) => (
-                        <div key={notification.id} className={`notification-item ${notification.readAt ? "" : "unread"}`}>
-                          {notification.workOrderId ? <NavLink to={`/work-orders/${notification.workOrderId}`}><strong>{notification.title}</strong></NavLink> : <strong>{notification.title}</strong>}
-                          <span>{notification.body}</span>
-                        </div>
+                        notification.workOrderId ? (
+                          <Link key={notification.id} className={`notification-item notification-item-link ${notification.readAt ? "" : "unread"}`} to={`/work-orders/${encodeURIComponent(notification.workOrderId)}`} onClick={() => openNotification(notification)}>
+                            <strong>{notification.title}</strong>
+                            <span>{notification.body}</span>
+                          </Link>
+                        ) : (
+                          <div key={notification.id} className={`notification-item ${notification.readAt ? "" : "unread"}`}>
+                            <strong>{notification.title}</strong>
+                            <span>{notification.body}</span>
+                          </div>
+                        )
                       ))
                     )}
                   </div>

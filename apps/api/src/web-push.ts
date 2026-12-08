@@ -8,6 +8,7 @@ import {
   type StoredPushSubscription
 } from "./db.js";
 import { onNotificationCreated } from "./notification-events.js";
+import { plantContext } from "./plant-context.js";
 
 let publicKey = "";
 let privateKey = "";
@@ -31,6 +32,14 @@ export function webPushConfig() {
   };
 }
 
+// The plant travels with the link so a click opens the work order in the right
+// plant even when the browser is currently showing the other one.
+function workOrderUrl(workOrderId: string) {
+  const plant = plantContext.getStore()?.plant;
+  const query = plant && plant !== "all" ? `?plant=${encodeURIComponent(plant)}` : "";
+  return `/work-orders/${encodeURIComponent(workOrderId)}${query}`;
+}
+
 export async function sendPushToUser(
   userId: string,
   notification: Pick<NotificationRecord, "title" | "body" | "workOrderId">
@@ -46,7 +55,7 @@ export async function sendPushToUser(
     body: notification.body,
     url: user.role === "requester"
       ? (notification.title.toLowerCase().includes("ready for verification") ? "/report-issue?view=verify" : "/report-issue")
-      : notification.workOrderId ? `/work-orders/${encodeURIComponent(notification.workOrderId)}` : "/",
+      : notification.workOrderId ? workOrderUrl(notification.workOrderId) : "/",
     tag: notification.workOrderId ? `work-order-${notification.workOrderId}` : "sugi-cmms",
     icon: "/icons/cmms-icon.svg",
     badge: "/icons/cmms-icon.svg"

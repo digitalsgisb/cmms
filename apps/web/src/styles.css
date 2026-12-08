@@ -13947,6 +13947,9 @@ body,
 .ux-select-heading button { border: 0; border-radius: 6px; padding: 8px 12px; color: var(--maroon); background: var(--rose-soft); font-weight: 700; }
 .search-select-options button.keyboard-active { outline: 2px solid #2776ad; outline-offset: -3px; background: #edf5fb; }
 .notification-item a { color: var(--maroon); text-decoration: underline; text-underline-offset: 3px; }
+a.notification-item-link { color: var(--ink); text-decoration: none; cursor: pointer; transition: background-color 140ms ease; }
+a.notification-item-link strong { color: var(--maroon); }
+a.notification-item-link:hover, a.notification-item-link:focus-visible { background-color: rgba(122, 28, 44, 0.06); }
 .error-line { overflow-wrap: anywhere; }
 @media (max-width: 700px) {
   .ux-load-error { align-items: stretch; flex-direction: column; }

@@ -1,4 +1,4 @@
-const CACHE_NAME = "sugi-cmms-shell-v14";
+const CACHE_NAME = "sugi-cmms-shell-v15";
 const APP_SHELL_URL = "/";
 const SHELL_ASSETS = [APP_SHELL_URL, "/manifest.webmanifest", "/requester.webmanifest", "/icons/cmms-icon.svg", "/brand/sugi_logo.png", "/brand/sugi_logo_white.png"];
 
@@ -52,13 +52,20 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = new URL(event.notification.data?.url || "/", self.location.origin).href;
+  const target = new URL(event.notification.data?.url || "/", self.location.origin);
+  const targetUrl = target.href;
+  const targetPath = target.pathname + target.search + target.hash;
 
   event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clients) => {
-    for (const client of clients) {
-      if ("navigate" in client) await client.navigate(targetUrl);
-      if ("focus" in client) return client.focus();
+    const appClients = clients.filter((client) => new URL(client.url).origin === self.location.origin);
+    // Prefer the window the user last looked at, then any open CMMS window.
+    const client = appClients.find((item) => item.focused) || appClients.find((item) => item.visibilityState === "visible") || appClients[0];
+    if (client) {
+      // The app routes in place (no reload) so unsaved work elsewhere is kept.
+      client.postMessage({ type: "sugi:open-url", url: targetPath });
+      try { await client.focus(); } catch { /* focus can be refused; the route still changes */ }
+      return;
     }
-    return self.clients.openWindow ? self.clients.openWindow(targetUrl) : undefined;
+    if (self.clients.openWindow) await self.clients.openWindow(targetUrl);
   }));
 });
