@@ -46,6 +46,8 @@
 }
 
 /* An empty rail reads as "nothing here": outline it in the tier colour. */
+/* Plain fallback first: Chrome 109 (Windows 7) has no color-mix and keeps this. */
+.stock-gauge.tier-out { box-shadow: inset 0 0 0 1px rgba(180, 35, 24, 0.45); background: #fdf1f0; }
 .stock-gauge.tier-out { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--tier-out) 45%, transparent); background: color-mix(in oklch, var(--tier-out) 7%, white); }
 
 /* --- Part rows ----------------------------------------------------------- */
