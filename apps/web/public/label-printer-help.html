@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Label printer setup · Sugi CMMS</title>
+<style>
+  body { max-width: 720px; margin: 0 auto; padding: 24px 18px 48px; font: 16px/1.55 system-ui, "Segoe UI", sans-serif; color: #241a1b; }
+  h1 { font-size: 26px; margin: 0 0 6px; color: #7f111b; }
+  h2 { font-size: 18px; margin: 28px 0 8px; }
+  code { padding: 1px 5px; border-radius: 4px; background: #f4eeee; font-size: 14px; }
+  li { margin: 6px 0; }
+  .note { padding: 12px 14px; border-left: 4px solid #7f111b; background: #faf5f5; border-radius: 4px; }
+  a { color: #7f111b; }
+</style>
+</head>
+<body>
+<h1>Label printer service not running on this PC</h1>
+<p>The <strong>Print label</strong> button sends labels to a small program, the CMMS label service, on the PC that has the TSC TTP-244 Pro printer. The CMMS could not reach it at <code>http://127.0.0.1:9123</code>.</p>
+
+<h2>Check these, in order</h2>
+<ol>
+  <li>You are on the PC that the label printer is plugged into. Labels can only be printed from that PC.</li>
+  <li>The service is running: open <a href="http://127.0.0.1:9123/health" target="_blank" rel="noreferrer">http://127.0.0.1:9123/health</a>. It should show <code>"ok": true</code>. If the page does not open, start <code>cmms-label-service.exe</code> from its folder (usually <code>C:\CMMS-Label</code>), or log off and on again.</li>
+  <li>The browser allowed local network access. Chrome and Edge may ask <em>"cmms.sugidigital.org wants to access devices on your local network"</em>: click <strong>Allow</strong>. If it was blocked: click the icon left of the address bar → <strong>Site settings</strong> → <strong>Local network access</strong> → <strong>Allow</strong>, then reload.</li>
+  <li>If the health page shows <code>"online": false</code>: check the printer is switched on, the USB cable is in, and the name in <code>config.json</code> matches the printer name in Windows Settings → Printers.</li>
+</ol>
+
+<h2>The printer itself</h2>
+<ul>
+  <li>The printer must show the green <strong>ON-LINE</strong> light. Red or blinking means out of labels, out of ribbon, or the head is open.</li>
+  <li>If labels feed but come out <strong>blank</strong>, the software worked: check the ribbon (fitted, ink side towards the label) and that the print head is closed and latched.</li>
+  <li>If print is in the wrong place or labels skip, run gap calibration on the printer.</li>
+</ul>
+
+<div class="note">Installing the service for the first time? Ask the CMMS administrator for the <code>cmms-label-service</code> package. Its README covers install, auto-start and adjusting the label layout.</div>
+</body>
+</html>

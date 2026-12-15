@@ -1,0 +1,26 @@
+{
+  "printer_name": "TSC TTP-244 Pro",
+  "host": "127.0.0.1",
+  "port": 9123,
+  "allowed_origin": "https://cmms.sugidigital.org",
+  "url_template": "https://cmms.sugidigital.org/spare-parts/issue/{PART_CODE}",
+  "print_token": "",
+  "log_file": "label_service.log",
+  "label": {
+    "width_mm": 40,
+    "height_mm": 25,
+    "gap_mm": 3,
+    "direction": 1,
+    "qr_x": 10,
+    "qr_y": 10,
+    "qr_ecc": "L",
+    "qr_cell_width": 4,
+    "text_x": 10,
+    "text_y": 150,
+    "text_font": "2",
+    "text_x_mul": 1,
+    "text_y_mul": 1,
+    "speed": 4,
+    "density": 8
+  }
+}

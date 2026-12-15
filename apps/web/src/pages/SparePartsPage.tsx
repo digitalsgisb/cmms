@@ -23,10 +23,12 @@ import {
   Minus,
   Package,
   Plus,
+  Printer,
   QrCode,
   RefreshCw,
   ScanLine,
   Search,
+  Settings2,
   Warehouse,
   X
 } from "lucide-react";
@@ -39,6 +41,7 @@ import type { SparePart, SparePartDetail, StockMovementDetail, StockMovementType
 import { api } from "../api/client";
 import { useCurrentUser } from "../state/UserContext";
 import { formatDateTime } from "../utils/format";
+import { LABEL_HELP_URL, LABEL_MAX_QTY, LabelServiceUnreachable, labelCodeProblem, labelToken, printLabels, setLabelToken } from "../utils/labelPrinter";
 import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import {
   compareParts,
@@ -65,6 +68,7 @@ type IssueFeedback = {
   state: "loading" | "success" | "error";
   title: string;
   detail: string;
+  helpUrl?: string;
 };
 const spareStaticRoutes = new Set(["scanner", "inventory", "setup"]);
 
@@ -140,11 +144,17 @@ function stockFigure(part: SparePart) {
     : `${numberText(part.currentStock)} ${unit}`;
 }
 
-function PartRow({ part, onIssue, showCategory = true, pending = false, isNew = false }: { part: SparePart; onIssue?: () => void; showCategory?: boolean; pending?: boolean; isNew?: boolean }) {
+function PartRow({ part, onIssue, showCategory = true, pending = false, isNew = false, selected, onToggleSelect }: { part: SparePart; onIssue?: () => void; showCategory?: boolean; pending?: boolean; isNew?: boolean; selected?: boolean; onToggleSelect?: () => void }) {
   const tier = stockTier(part);
   const rank = (part.partRank || "").trim().toUpperCase();
   return (
-    <article className={`part-row tier-${tier} ${pending ? "is-pending" : ""} ${isNew ? "is-new" : ""}`} aria-busy={pending || undefined}>
+    <article className={`part-row tier-${tier} ${pending ? "is-pending" : ""} ${isNew ? "is-new" : ""} ${onToggleSelect ? "is-selectable" : ""} ${selected ? "is-selected" : ""}`} aria-busy={pending || undefined}>
+      {onToggleSelect ? (
+        <label className="part-row-select">
+          <input type="checkbox" checked={Boolean(selected)} onChange={onToggleSelect} />
+          <span className="sr-only">Select {part.itemNo} for label printing</span>
+        </label>
+      ) : null}
       <Link to={`/spare-parts/${encodeURIComponent(part.itemNo)}`} aria-label={`${partName(part)}, ${part.itemNo}. ${tierLabel[tier]}, ${stockFigure(part)}`}>
         <span className="part-row-name">
           <strong>{partName(part)}{isNew ? <em className="new-tag">New</em> : null}</strong>
@@ -321,6 +331,10 @@ export function SparePartsPage() {
   // Parts added in this visit: shown first in their card so the new row is visible at once.
   const [recentlyAdded, setRecentlyAdded] = useState<string[]>([]);
   const [issueFeedback, setIssueFeedback] = useState<IssueFeedback | null>(null);
+  const [labelQty, setLabelQty] = useState("1");
+  const [labelSelecting, setLabelSelecting] = useState(false);
+  const [labelSelection, setLabelSelection] = useState<string[]>([]);
+  const [labelBusy, setLabelBusy] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [scanDetected, setScanDetected] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -345,6 +359,61 @@ export function SparePartsPage() {
         issueFeedbackTimerRef.current = null;
       }, timeoutMs);
     }
+  }
+
+  function toggleLabelSelection(itemNo: string) {
+    setLabelSelection((current) => current.includes(itemNo) ? current.filter((code) => code !== itemNo) : [...current, itemNo]);
+  }
+
+  function labelQuantity() {
+    const qty = Math.floor(Number(labelQty));
+    return Number.isFinite(qty) && qty >= 1 && qty <= LABEL_MAX_QTY ? qty : 0;
+  }
+
+  async function printPartLabels(codes: string[]) {
+    const qty = labelQuantity();
+    if (!qty) {
+      showIssueFeedback({ state: "error", title: "Check the quantity", detail: `Labels per part must be 1-${LABEL_MAX_QTY}.` }, 4000);
+      return false;
+    }
+    const problem = codes.map(labelCodeProblem).find(Boolean);
+    if (problem) {
+      showIssueFeedback({ state: "error", title: "Can't print this code", detail: problem }, 6000);
+      return false;
+    }
+    const total = qty * codes.length;
+    setLabelBusy(true);
+    showIssueFeedback({ state: "loading", title: "Printing labels", detail: `Sending ${plural(total, "label", "labels")} to the label printer.` });
+    try {
+      const printed = await printLabels(codes.map((part_code) => ({ part_code, qty })));
+      showIssueFeedback({ state: "success", title: "Sent to printer", detail: codes.length === 1 ? `${plural(printed, "label", "labels")} for ${codes[0]}.` : `${plural(printed, "label", "labels")} for ${plural(codes.length, "part", "parts")}.` });
+      return true;
+    } catch (printError) {
+      if (printError instanceof LabelServiceUnreachable) {
+        showIssueFeedback({ state: "error", title: "Label printer service not running on this PC", detail: "Start the CMMS label service on the PC with the label printer, then try again.", helpUrl: LABEL_HELP_URL }, 9000);
+      } else {
+        showIssueFeedback({ state: "error", title: "Label not printed", detail: printError instanceof Error ? printError.message : "The printer service returned an error." }, 7000);
+      }
+      return false;
+    } finally {
+      setLabelBusy(false);
+    }
+  }
+
+  function editLabelToken() {
+    const value = window.prompt("Print token for the label service on this PC (leave empty if none). It is saved in this browser only.", labelToken());
+    if (value === null) return;
+    setLabelToken(value);
+    setMessage(value.trim() ? "Print token saved for this browser." : "Print token cleared.");
+  }
+
+  function renderLabelQuantity() {
+    return (
+      <label className="label-qty-field">
+        <span>Labels</span>
+        <input type="number" min="1" max={LABEL_MAX_QTY} step="1" value={labelQty} onChange={(event) => setLabelQty(event.target.value)} aria-label="Number of labels per part" />
+      </label>
+    );
   }
 
   function vibratePhone(pattern: number | number[]) {
@@ -1023,6 +1092,7 @@ export function SparePartsPage() {
         <div>
           <h3>{issueFeedback.title}</h3>
           <p>{issueFeedback.detail}</p>
+          {issueFeedback.helpUrl ? <a className="issue-feedback-help" href={issueFeedback.helpUrl} target="_blank" rel="noreferrer">How to set up the label printer</a> : null}
         </div>
         {issueFeedback.state === "loading" ? (
           <span className="issue-feedback-bar" aria-hidden="true">
@@ -1328,6 +1398,11 @@ export function SparePartsPage() {
             ) : null}
           </span>
           <span className="inventory-result-actions">
+            {!technicianMode ? (
+              <button type="button" className="text-button" aria-pressed={labelSelecting} onClick={() => { setLabelSelecting(!labelSelecting); if (labelSelecting) setLabelSelection([]); }}>
+                {labelSelecting ? "Done selecting" : "Select for labels"}
+              </button>
+            ) : null}
             {partGroups.length > 1 ? (
               <button type="button" className="text-button" onClick={() => withLayoutTransition(() => setGroupOpen(Object.fromEntries(partGroups.map((group) => [group.name, !allOpen]))))}>
                 {allOpen ? "Collapse all" : "Expand all"}
@@ -1436,6 +1511,8 @@ export function SparePartsPage() {
                             showCategory={false}
                             pending={pendingItems.has(part.itemNo)}
                             isNew={recentlyAdded.includes(part.itemNo)}
+                            selected={labelSelection.includes(part.itemNo)}
+                            onToggleSelect={labelSelecting ? () => toggleLabelSelection(part.itemNo) : undefined}
                             onIssue={canIssue ? () => { chooseIssuePart(part); navigate("/spare-parts/scanner"); } : undefined}
                           />
                         ))}
@@ -1454,6 +1531,18 @@ export function SparePartsPage() {
             })}
           </div>
         )}
+
+        {labelSelecting ? (
+          <div className="label-bulk-bar" role="region" aria-label="Print labels for selected parts">
+            <strong>{plural(labelSelection.length, "part", "parts")} selected</strong>
+            {labelSelection.length ? <button type="button" className="text-button" onClick={() => setLabelSelection([])}>Clear</button> : null}
+            {renderLabelQuantity()}
+            <button type="button" className="label-print-button" disabled={!labelSelection.length || labelBusy} onClick={() => void printPartLabels(labelSelection).then((ok) => { if (ok) setLabelSelection([]); })}>
+              <Printer size={16} aria-hidden="true" />
+              {labelBusy ? "Printing…" : "Print selected"}
+            </button>
+          </div>
+        ) : null}
       </section>
     );
   }
@@ -1538,6 +1627,20 @@ export function SparePartsPage() {
             </Link>
           </div>
         </div>
+
+        {!technicianMode ? (
+          <div className="label-print-card">
+            {renderLabelQuantity()}
+            <button type="button" className="label-print-button" onClick={() => void printPartLabels([detail.itemNo])} disabled={labelBusy}>
+              <Printer size={16} aria-hidden="true" />
+              {labelBusy ? "Printing…" : "Print label"}
+            </button>
+            <button type="button" className="text-button" onClick={editLabelToken} title="Print token for this PC's label service">
+              <Settings2 size={14} aria-hidden="true" />
+              Printer settings
+            </button>
+          </div>
+        ) : null}
 
         {canManage ? (
           <form className="spare-adjust-form" onSubmit={submitAdjustment}>

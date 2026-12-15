@@ -846,3 +846,98 @@ a.category-urgent:hover strong { color: var(--maroon); text-decoration: underlin
   .spare-page .ds-stagger > *,
   .spare-line-skeleton i { animation: none; }
 }
+
+/* --- Label printing (local TSC print service) ----------------------------- */
+.label-print-card,
+.label-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.label-print-card {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--panel-solid);
+}
+
+.label-qty-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.label-qty-field input {
+  width: 72px;
+  min-height: 40px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--panel-solid);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 750;
+}
+
+.label-print-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--maroon);
+  color: white;
+  font-size: 14px;
+  font-weight: 750;
+}
+
+.label-print-button:disabled { opacity: .5; cursor: not-allowed; }
+.label-print-card .text-button { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; }
+
+.label-bulk-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--panel-solid);
+  box-shadow: 0 8px 24px rgba(40, 10, 14, .14);
+}
+
+.label-bulk-bar > strong { color: var(--ink); font-size: 14px; }
+.label-bulk-bar .label-print-button { margin-left: auto; }
+
+.part-row.is-selectable { grid-template-columns: auto minmax(0, 1fr) auto; }
+.part-row.is-selected > a { background: var(--panel-soft); }
+
+.part-row-select {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 44px;
+  margin-left: 6px;
+  cursor: pointer;
+}
+
+.part-row-select input { width: 20px; height: 20px; accent-color: var(--maroon); cursor: pointer; }
+
+.issue-feedback-help {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--maroon);
+  font-size: 13px;
+  font-weight: 750;
+  text-decoration: underline;
+}
+
+@media (max-width: 780px) {
+  .label-bulk-bar { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+}
