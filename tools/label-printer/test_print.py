@@ -4,6 +4,8 @@
   python test_print.py S-ME-PU-XXXX-A001 2  # another code, 2 copies
   python test_print.py --name="BEARING 6204"  # set the part name under the QR
   python test_print.py --dry-run            # only show the TSPL
+  python test_print.py --calibrate          # feed a few labels so the printer learns the gaps
+  python test_print.py --tear=off           # try without tear-off feeding (also --tear=on)
   python test_print.py --via-service        # go through the running service on :9123
 """
 
@@ -29,6 +31,14 @@ def main(argv: list[str]) -> int:
     name = next((flag[7:] for flag in flags if flag.startswith("--name=")), DEFAULT_NAME)
     job = {"part_code": part_code, "part_name": name, "qty": qty}
     config = label_service.load_config()
+
+    for flag in flags & {"--tear=on", "--tear=off"}:
+        config["label"]["tear_off"] = flag == "--tear=on"
+
+    if "--calibrate" in flags:
+        label_service.send_raw(config["printer_name"], label_service.build_calibration_tspl(config["label"]), "CMMS Label Calibration")
+        print("Calibration sent. The printer feeds a few blank labels, then stops.")
+        return 0
 
     if "--via-service" in flags:
         url = f"http://127.0.0.1:{config['port']}"

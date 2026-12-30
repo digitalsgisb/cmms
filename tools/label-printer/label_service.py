@@ -18,6 +18,8 @@ import logging
 import os
 import re
 import sys
+from bisect import bisect_right
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -27,7 +29,7 @@ from typing import Any
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 APP_NAME = "CMMS Label Service"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 PART_CODE_RE = re.compile(r"^[A-Z0-9\-]{1,40}$")
 MAX_QTY = 100
@@ -48,17 +50,20 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "height_mm": 25,
         "gap_mm": 3,
         "direction": 1,
-        "center_x": 158,
-        "top": 12,
-        "bottom": 194,
-        "text_width": 256,
-        "gap": 7,
+        "tear_off": False,
+        "area_left": 26,
+        "area_right": 290,
+        "area_top": 14,
+        "area_bottom": 194,
+        "gap": 12,
         "qr_ecc": "L",
         "qr_cell_width": 4,
         "font_file": "C:/Windows/Fonts/arialbd.ttf",
         "code_size": 16,
-        "name_size": 20,
+        "code_min_size": 12,
+        "name_size": 22,
         "name_min_size": 15,
+        "name_lines": 3,
         "speed": 4,
         "density": 8,
     },
@@ -163,46 +168,60 @@ def qr_modules(url: str, ecc: str) -> int:
     raise JobError("url is too long for a QR code on this label")
 
 
-def _font(label: dict[str, Any], size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(label["font_file"], size)
+@lru_cache(maxsize=64)
+def _font(font_file: str, size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(font_file, size)
 
 
-def _fit_line(text: str, label: dict[str, Any], size: int, min_size: int) -> ImageFont.FreeTypeFont | None:
-    """Largest font from size down to min_size that fits text on one line."""
-    for candidate in range(size, min_size - 1, -1):
-        font = _font(label, candidate)
-        if font.getlength(text) <= label["text_width"]:
-            return font
-    return None
+def _wrap(text: str, font: ImageFont.FreeTypeFont, width: int, max_lines: int, after_hyphen: bool, may_cut: bool) -> list[str] | None:
+    """Wrap text to width. None if it needs more than max_lines, or if a single word
+    is too long for a line; with may_cut, cut such words and return the extra lines."""
+    lines: list[str] = []
+    line = ""
+    for word in re.findall(r"[^\s-]*-+|[^\s-]+|\s+" if after_hyphen else r"\S+|\s+", text):
+        if font.getlength((line + word).rstrip()) <= width:
+            line += word
+            continue
+        if line.strip():
+            lines.append(line.rstrip())
+        line = word.lstrip()
+        if len(lines) > max_lines:
+            break
+        while len(lines) <= max_lines and font.getlength(line) > width:
+            if not may_cut:
+                return None
+            # Longest start of the word that fits (at least one letter).
+            end = max(1, bisect_right(range(1, len(line) + 1), width, key=lambda n: font.getlength(line[:n])))
+            lines.append(line[:end])
+            line = line[end:]
+    if line.strip():
+        lines.append(line.rstrip())
+    return lines if may_cut or len(lines) <= max_lines else None
 
 
-def _wrap_two(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str]:
-    """Wrap to at most two lines, ending with "..." if the text is still too long."""
-
-    def split(rest: str) -> tuple[str, str]:
-        end = len(rest)
-        while end > 1 and font.getlength(rest[:end]) > width:
-            end -= 1
-        if end < len(rest) and rest[end] != " ":
-            space = rest.rfind(" ", 0, end)
-            end = space if space > 0 else end
-        return rest[:end].rstrip(), rest[end:].lstrip()
-
-    first, rest = split(text)
-    if not rest:
-        return [first]
-    if font.getlength(rest) > width:
-        while rest and font.getlength(rest + "...") > width:
-            rest = rest[:-1]
-        rest = rest.rstrip() + "..."
-    return [first, rest]
+def _fit_text(text: str, font_file: str, width: int, size: int, min_size: int, max_lines: int, after_hyphen: bool = False) -> Image.Image:
+    """Draw text at the largest size that fits; end with "..." if even the smallest does not."""
+    # A part number shrinks to stay on one line before it is split; a name wraps first.
+    for limit in ((1, max_lines) if after_hyphen else (max_lines,)):
+        for candidate in range(size, min_size - 1, -1):
+            font = _font(font_file, candidate)
+            lines = _wrap(text, font, width, limit, after_hyphen, may_cut=False)
+            if lines:
+                return _text_image(lines, font)
+    font = _font(font_file, min_size)
+    lines = _wrap(text, font, width, max_lines, after_hyphen, may_cut=True) or [text]
+    if len(lines) > max_lines:
+        last = lines[max_lines - 1]
+        while last and font.getlength(last + "...") > width:
+            last = last[:-1]
+        lines = lines[: max_lines - 1] + [last.rstrip() + "..."]
+    return _text_image(lines, font)
 
 
 def _text_image(lines: list[str], font: ImageFont.FreeTypeFont) -> Image.Image:
     """Centred black-on-white 1-bit text, cropped to the ink height."""
-    line_height = font.size + 1
-    width = max(8, max(int(font.getlength(line)) + 2 for line in lines))
-    width += -width % 8  # BITMAP needs whole bytes per row
+    line_height = font.size + 2
+    width = max(int(font.getlength(line)) + 2 for line in lines)
     image = Image.new("1", (width, line_height * (len(lines) + 1)), 1)
     draw = ImageDraw.Draw(image)
     draw.fontmode = "1"  # no anti-aliasing: thermal dots are on or off
@@ -212,61 +231,84 @@ def _text_image(lines: list[str], font: ImageFont.FreeTypeFont) -> Image.Image:
     return image.crop((0, ink[1], width, ink[3])) if ink else image
 
 
-def _bitmap(image: Image.Image, center_x: int, y: int) -> bytes:
-    x = max(0, center_x - image.width // 2)
-    header = f"BITMAP {x},{y},{image.width // 8},{image.height},0,"
-    return header.encode("ascii") + image.tobytes() + b"\r\n"
+def _bitmap(image: Image.Image, x: int, y: int) -> bytes:
+    if image.width % 8:  # BITMAP needs whole bytes per row
+        padded = Image.new("1", (image.width + -image.width % 8, image.height), 1)
+        padded.paste(image, (0, 0))
+        image = padded
+    return f"BITMAP {x},{y},{image.width // 8},{image.height},0,".encode("ascii") + image.tobytes() + b"\r\n"
 
 
 def build_tspl(item: dict[str, Any], label: dict[str, Any]) -> bytes:
-    """Part number on top, QR in the middle, part name at the bottom, all centred.
+    """Portrait label: part number on top, QR in the middle, part name at the bottom.
+
+    The sticker leaves the printer sideways, so "down" on the finished label is from
+    right to left (falling x) for the printer, and its width runs along y.
 
     The text is sent as a bitmap: it can then be centred and shrunk exactly, and
     characters such as double quotes in a part name never reach the TSPL parser.
     """
-    code_font = _fit_line(item["part_code"], label, label["code_size"], 6) or _font(label, 6)
-    code = _text_image([item["part_code"]], code_font)
+    left, right = label["area_left"], label["area_right"]
+    width = label["area_bottom"] - label["area_top"]
+    center_y = (label["area_top"] + label["area_bottom"]) // 2
+    gap = label["gap"]
 
-    cell = label["qr_cell_width"]
-    name = None
+    texts = [_fit_text(item["part_code"], label["font_file"], width, label["code_size"], label["code_min_size"], 2, after_hyphen=True)]
     if item["part_name"]:
-        name_font = _fit_line(item["part_name"], label, label["name_size"], label["name_min_size"])
-        if name_font:
-            name = _text_image([item["part_name"]], name_font)
-        else:  # long name: two lines, and the QR shrinks below to make room
-            name_font = _font(label, label["name_min_size"] + 1)
-            name = _text_image(_wrap_two(item["part_name"], name_font, label["text_width"]), name_font)
+        texts.append(_fit_text(item["part_name"], label["font_file"], width, label["name_size"], label["name_min_size"], label["name_lines"]))
 
-    qr_top = label["top"] + code.height + label["gap"]
-    qr_bottom = label["bottom"] - (name.height + label["gap"] if name else 0)
     modules = qr_modules(item["url"], label["qr_ecc"])
-    while cell > 2 and modules * cell > qr_bottom - qr_top:
-        cell -= 1
-    qr_size = modules * cell
-    if qr_size > qr_bottom - qr_top:
+    room = min(width, right - left - sum(text.height + gap for text in texts))
+    cell = min(label["qr_cell_width"], room // modules)
+    if cell < 2:
         raise JobError("url is too long for a QR code on this label")
-    qr_x = label["center_x"] - qr_size // 2
-    qr_y = qr_top + (qr_bottom - qr_top - qr_size) // 2
+    qr_size = modules * cell
 
-    head = [
-        f"SIZE {label['width_mm']} mm,{label['height_mm']} mm",
-        f"GAP {label['gap_mm']} mm,0 mm",
+    # x of the top edge of the finished label's content, with the whole stack centred.
+    used = qr_size + sum(text.height + gap for text in texts)
+    x = (left + right + used) // 2
+    # Clockwise quarter turn (Pillow counts anticlockwise).
+    turned = [text.transpose(Image.Transpose.ROTATE_270) for text in texts]
+
+    x -= turned[0].width
+    bitmaps = _bitmap(turned[0], x, center_y - turned[0].height // 2)
+    x -= gap + qr_size
+    # The QR is not turned: it is square and scans the same from any side.
+    qr = f'QRCODE {x},{center_y - qr_size // 2},{label["qr_ecc"]},{cell},A,0,"{item["url"]}"'
+    if len(turned) > 1:
+        x -= gap + turned[1].width
+        bitmaps += _bitmap(turned[1], x, center_y - turned[1].height // 2)
+
+    return f"CLS\r\n{qr}\r\n".encode("ascii") + bitmaps + f"PRINT {item['qty']},1\r\n".encode("ascii")
+
+
+def _media(label: dict[str, Any]) -> list[str]:
+    return [f"SIZE {label['width_mm']} mm,{label['height_mm']} mm", f"GAP {label['gap_mm']} mm,0 mm"]
+
+
+def _setup(label: dict[str, Any]) -> bytes:
+    """Sent once per job. The printer remembers settings from other software, so set
+    everything that affects feeding: a leftover OFFSET or tear-off mode makes it push
+    out a blank label between jobs."""
+    lines = [
+        *_media(label),
+        "OFFSET 0 mm",
+        f"SET TEAR {'ON' if label['tear_off'] else 'OFF'}",
         f"SPEED {label['speed']}",
         f"DENSITY {label['density']}",
         f"DIRECTION {label['direction']}",
         "REFERENCE 0,0",
-        "CLS",
-        f'QRCODE {qr_x},{qr_y},{label["qr_ecc"]},{cell},A,0,"{item["url"]}"',
     ]
-    data = ("\r\n".join(head) + "\r\n").encode("ascii")
-    data += _bitmap(code, label["center_x"], label["top"])
-    if name:
-        data += _bitmap(name, label["center_x"], label["bottom"] - name.height)
-    return data + f"PRINT {item['qty']},1\r\n".encode("ascii")
+    return "".join(line + "\r\n" for line in lines).encode("ascii")
+
+
+def build_calibration_tspl(label: dict[str, Any]) -> bytes:
+    """Make the printer feed a few blank labels and learn where the gaps are."""
+    return "".join(line + "\r\n" for line in [*_media(label), "GAPDETECT"]).encode("ascii")
 
 
 def build_job_tspl(items: list[dict[str, Any]], label: dict[str, Any]) -> bytes:
-    return b"".join(build_tspl(item, label) for item in items)
+    return _setup(label) + b"".join(build_tspl(item, label) for item in items)
 
 
 # ---------------------------------------------------------------- printer

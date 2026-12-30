@@ -32,7 +32,7 @@ labels. It listens on `127.0.0.1:9123` only, so nothing on the network can reach
   "url_template": "https://cmms.sugidigital.org/spare-parts/issue/{PART_CODE}",
   "print_token": "",
   "log_file": "label_service.log",
-  "label": { "center_x": 158, "top": 12, "bottom": 194, "qr_cell_width": 4, "code_size": 16, "name_size": 20, ... }
+  "label": { "area_left": 26, "area_right": 290, "area_top": 14, "area_bottom": 194, "qr_cell_width": 4, ... }
 }
 ```
 
@@ -64,6 +64,7 @@ prints one label for `S-ME-RF-GENL-B004` straight to the printer. Other forms:
 ```powershell
 .\test-print.exe S-ME-PU-XXXX-A001 2
 .\test-print.exe --name="BEARING 6204"
+.\test-print.exe --calibrate
 .\test-print.exe --dry-run
 .\test-print.exe --via-service
 ```
@@ -73,31 +74,34 @@ prints one label for `S-ME-RF-GENL-B004` straight to the printer. Other forms:
 
 ## Adjusting the QR and text position
 
-Every label has the part number on top, the QR code in the middle and the part name at
-the bottom, all centred. Positions are in dots (8 dots = 1 mm) from the top-left corner.
-Edit the `label` block in `config.json`, then restart the service:
+Labels are portrait: part number on top, QR code in the middle, part name at the
+bottom, all centred. The sticker leaves the printer sideways, so the positions below are
+as the **printer** sees it, in dots (8 dots = 1 mm). Edit the `label` block in
+`config.json`, then restart the service:
 
 | key | default | meaning |
 |---|---|---|
-| `center_x` | 158 | centre line of the label. Raise to move everything right, lower to move left |
-| `top` | 12 | top of the part number |
-| `bottom` | 194 | bottom of the part name. Raise `top` and `bottom` together to move everything down |
-| `text_width` | 256 | widest the text may be |
-| `gap` | 7 | smallest space between the QR and the text |
+| `area_left`, `area_right` | 26, 290 | printable area along the long side. On the finished label, raise both to move everything up, lower both to move it down |
+| `area_top`, `area_bottom` | 14, 194 | printable area along the short side. On the finished label, raise both to move everything right, lower both to move it left |
+| `gap` | 12 | space between the QR and the text |
 | `qr_cell_width` | 4 | size of one QR module. At 4 the QR is ~132 dots (16.5 mm) |
 | `qr_ecc` | L | error correction L/M/Q/H. Higher = larger QR |
-| `code_size`, `name_size` | 16, 20 | largest text size, in dots |
-| `name_min_size` | 15 | smallest size for a one-line part name |
+| `code_size`, `code_min_size` | 16, 12 | largest and smallest part number text, in dots |
+| `name_size`, `name_min_size` | 22, 15 | largest and smallest part name text, in dots |
+| `name_lines` | 3 | most lines a part name may use |
 | `font_file` | Arial Bold | any Windows .ttf font |
 | `direction` | 1 | 0 or 1: flips the print 180° |
+| `tear_off` | false | `true` makes the printer feed to the tear edge after each job. On our printer that wastes one blank label per print |
 | `speed`, `density` | 4, 8 | print speed (ips) and darkness 0-15. Raise density if print is faint |
 
-- Part names shrink to fit one line. Longer names wrap to two lines and the QR gets one
-  size smaller to make room; names too long for two lines end with "...".
+- Part names wrap and shrink to fit; names that still do not fit end with "...".
 - Upside down → change `direction`.
-- Labels skip or print across the gap → run the printer's **gap calibration**
-  (hold the FEED button with power on until the light flashes, or use the TSC
-  Diagnostic Tool → Calibrate Sensor), and check `gap_mm` is 3.
+- **One blank label between separate prints**, while several copies in one print come out
+  without a gap → this is the tear-off feed after each job. Check that `tear_off` is `false`.
+- **Blank labels within one print**, or print runs across the gap → the printer is
+  missing the gap between labels. Calibrate it with `.\test-print.exe --calibrate`
+  (or `python test_print.py --calibrate`). It feeds a few blank labels and remembers the
+  result. Do this again after changing to a different label roll.
 
 `python test_print.py --dry-run` shows the TSPL. The text is sent as `BITMAP` images so it
 can be centred exactly; the QR is a normal `QRCODE` command.
@@ -146,7 +150,7 @@ To run from source instead: `pip install pywin32 pillow` then `python label_serv
 
 ## HTTP API
 
-- `GET /health` → `{"ok": true, "printer": "<name>", "online": true|false, "version": "1.1.0"}`
+- `GET /health` → `{"ok": true, "printer": "<name>", "online": true|false, "version": "1.2.0"}`
 - `POST /print` with JSON
   - `{"part_code": "S-ME-RF-GENL-B004", "qty": 1}`
   - optional `"part_name"`, printed under the QR (cut at 200 characters)
