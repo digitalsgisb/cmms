@@ -15,6 +15,12 @@ import "./mobile-glass.css";
 
 initInstallPromptListener();
 
+// Printed part labels use an all-capitals link, which makes a smaller, easier to scan QR code.
+const labelLink = /^\/spare-parts\/issue\/(.+)$/i.exec(window.location.pathname);
+if (labelLink) {
+  window.history.replaceState(window.history.state, "", `/spare-parts/issue/${labelLink[1]}${window.location.search}${window.location.hash}`);
+}
+
 const linkPlants: PlantId[] = ["port-klang", "sendayan"];
 
 function PlantScopedApp() {

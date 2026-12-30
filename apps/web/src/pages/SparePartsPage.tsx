@@ -202,12 +202,12 @@ function normalizeQrLookupValue(value: string) {
   try {
     const url = new URL(query, window.location.origin);
     const segments = url.pathname.split("/").filter(Boolean);
-    const spareIndex = segments.indexOf("spare-parts");
+    const spareIndex = segments.findIndex((segment) => segment.toLowerCase() === "spare-parts");
     if (spareIndex === -1) {
       return query;
     }
 
-    if (segments[spareIndex + 1] === "issue" && segments[spareIndex + 2]) {
+    if (segments[spareIndex + 1]?.toLowerCase() === "issue" && segments[spareIndex + 2]) {
       return decodeURIComponent(segments[spareIndex + 2]);
     }
 
@@ -530,7 +530,10 @@ export function SparePartsPage() {
           {
             audio: false,
             video: {
-              facingMode: { ideal: "environment" }
+              facingMode: { ideal: "environment" },
+              // The default is often 640x480, too coarse for a small label.
+              width: { ideal: 1920 },
+              height: { ideal: 1080 }
             }
           },
           videoRef.current,

@@ -1,3 +1,4 @@
 pywin32>=306
 pillow>=10
+segno>=1.6
 pyinstaller>=6.0

@@ -26,10 +26,11 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+import segno
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 APP_NAME = "CMMS Label Service"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 PART_CODE_RE = re.compile(r"^[A-Z0-9\-]{1,40}$")
 MAX_QTY = 100
@@ -42,7 +43,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "host": "127.0.0.1",
     "port": 9123,
     "allowed_origin": "https://cmms.sugidigital.org",
-    "url_template": "https://cmms.sugidigital.org/spare-parts/issue/{PART_CODE}",
+    # Capitals only: a QR code stores them in far less space than lower case. The CMMS accepts both.
+    "url_template": "HTTPS://CMMS.SUGIDIGITAL.ORG/SPARE-PARTS/ISSUE/{PART_CODE}",
     "print_token": "",
     "log_file": "label_service.log",
     "label": {
@@ -55,17 +57,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "area_right": 290,
         "area_top": 14,
         "area_bottom": 194,
-        "gap": 12,
-        "qr_ecc": "L",
-        "qr_cell_width": 4,
+        "gap": 10,
+        "qr_ecc": "Q",
+        "qr_cell_width": 5,
         "font_file": "C:/Windows/Fonts/arialbd.ttf",
         "code_size": 16,
         "code_min_size": 12,
         "name_size": 22,
         "name_min_size": 15,
         "name_lines": 3,
-        "speed": 4,
-        "density": 8,
+        "speed": 3,
+        "density": 10,
     },
 }
 
@@ -123,7 +125,7 @@ def validate_item(raw: Any, config: dict[str, Any]) -> dict[str, Any]:
 
     if raw.get("url") is not None:
         url = _clean_text("url", raw["url"], 300)
-        if not url.startswith(("https://", "http://")):
+        if not url.lower().startswith(("https://", "http://")):
             raise JobError("url must start with http:// or https://")
     else:
         url = config["url_template"].replace("{PART_CODE}", part_code)
@@ -151,21 +153,23 @@ def parse_job(body: Any, config: dict[str, Any]) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------- TSPL
 
 
-# Bytes a QR code holds in byte mode, for versions 1, 2, 3... (4 more modules each).
-_QR_CAPACITY = {
-    "L": (17, 32, 53, 78, 106, 134, 154, 192, 230, 271),
-    "M": (14, 26, 42, 62, 84, 106, 122, 152, 180, 213),
-    "Q": (11, 20, 32, 46, 60, 74, 86, 108, 130, 151),
-    "H": (7, 14, 24, 34, 44, 58, 64, 84, 98, 119),
-}
+def _qr_image(url: str, ecc: str, cell: int, room: int) -> Image.Image:
+    """QR code with squares of cell dots, or smaller if it would not fit in room.
 
-
-def qr_modules(url: str, ecc: str) -> int:
-    """Width of the QR code in modules, needed to centre it."""
-    for version, capacity in enumerate(_QR_CAPACITY[ecc], start=1):
-        if len(url) <= capacity:
-            return 17 + 4 * version
-    raise JobError("url is too long for a QR code on this label")
+    Drawn here rather than with the printer's QRCODE command so its size is known
+    exactly. ecc is a minimum: a stronger level is used when it costs no extra size.
+    """
+    try:
+        code = segno.make_qr(url, error=ecc)
+    except segno.DataOverflowError:
+        raise JobError("url is too long for a QR code on this label") from None
+    matrix = [list(row) for row in code.matrix]
+    cell = min(cell, room // len(matrix))
+    if cell < 3:  # smaller squares do not scan reliably
+        raise JobError("url is too long for a QR code on this label")
+    image = Image.new("1", (len(matrix), len(matrix)), 1)
+    image.putdata([0 if dark else 255 for row in matrix for dark in row])
+    return image.resize((len(matrix) * cell,) * 2, Image.Resampling.NEAREST)
 
 
 @lru_cache(maxsize=64)
@@ -245,7 +249,7 @@ def build_tspl(item: dict[str, Any], label: dict[str, Any]) -> bytes:
     The sticker leaves the printer sideways, so "down" on the finished label is from
     right to left (falling x) for the printer, and its width runs along y.
 
-    The text is sent as a bitmap: it can then be centred and shrunk exactly, and
+    Everything is sent as bitmaps: they can be centred and shrunk exactly, and
     characters such as double quotes in a part name never reach the TSPL parser.
     """
     left, right = label["area_left"], label["area_right"]
@@ -257,29 +261,19 @@ def build_tspl(item: dict[str, Any], label: dict[str, Any]) -> bytes:
     if item["part_name"]:
         texts.append(_fit_text(item["part_name"], label["font_file"], width, label["name_size"], label["name_min_size"], label["name_lines"]))
 
-    modules = qr_modules(item["url"], label["qr_ecc"])
     room = min(width, right - left - sum(text.height + gap for text in texts))
-    cell = min(label["qr_cell_width"], room // modules)
-    if cell < 2:
-        raise JobError("url is too long for a QR code on this label")
-    qr_size = modules * cell
+    parts = [texts[0], _qr_image(item["url"], label["qr_ecc"], label["qr_cell_width"], room), *texts[1:]]
 
-    # x of the top edge of the finished label's content, with the whole stack centred.
-    used = qr_size + sum(text.height + gap for text in texts)
+    # Work down the finished label, with the whole stack centred.
+    used = sum(part.height for part in parts) + gap * (len(parts) - 1)
     x = (left + right + used) // 2
-    # Clockwise quarter turn (Pillow counts anticlockwise).
-    turned = [text.transpose(Image.Transpose.ROTATE_270) for text in texts]
-
-    x -= turned[0].width
-    bitmaps = _bitmap(turned[0], x, center_y - turned[0].height // 2)
-    x -= gap + qr_size
-    # The QR is not turned: it is square and scans the same from any side.
-    qr = f'QRCODE {x},{center_y - qr_size // 2},{label["qr_ecc"]},{cell},A,0,"{item["url"]}"'
-    if len(turned) > 1:
-        x -= gap + turned[1].width
-        bitmaps += _bitmap(turned[1], x, center_y - turned[1].height // 2)
-
-    return f"CLS\r\n{qr}\r\n".encode("ascii") + bitmaps + f"PRINT {item['qty']},1\r\n".encode("ascii")
+    data = b"CLS\r\n"
+    for part in parts:
+        part = part.transpose(Image.Transpose.ROTATE_270)  # a clockwise quarter turn
+        x -= part.width
+        data += _bitmap(part, x, center_y - part.height // 2)
+        x -= gap
+    return data + f"PRINT {item['qty']},1\r\n".encode("ascii")
 
 
 def _media(label: dict[str, Any]) -> list[str]:

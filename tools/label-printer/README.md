@@ -8,7 +8,7 @@ labels. It listens on `127.0.0.1:9123` only, so nothing on the network can reach
 |---|---|
 | Printer | TSC TTP-244 Pro, 203 dpi (8 dots/mm), USB, TSC (Seagull) Windows driver |
 | Label | 40 mm x 25 mm die-cut, 3 mm gap, thermal transfer (ribbon) = 320 x 200 dots |
-| QR link | `https://cmms.sugidigital.org/spare-parts/issue/{PART_CODE}` |
+| QR link | `HTTPS://CMMS.SUGIDIGITAL.ORG/SPARE-PARTS/ISSUE/{PART_CODE}` (capitals make the QR smaller and easier to scan; the CMMS accepts both) |
 
 ## 1. Install
 
@@ -29,10 +29,10 @@ labels. It listens on `127.0.0.1:9123` only, so nothing on the network can reach
   "printer_name": "TSC TTP-244 Pro",
   "port": 9123,
   "allowed_origin": "https://cmms.sugidigital.org",
-  "url_template": "https://cmms.sugidigital.org/spare-parts/issue/{PART_CODE}",
+  "url_template": "HTTPS://CMMS.SUGIDIGITAL.ORG/SPARE-PARTS/ISSUE/{PART_CODE}",
   "print_token": "",
   "log_file": "label_service.log",
-  "label": { "area_left": 26, "area_right": 290, "area_top": 14, "area_bottom": 194, "qr_cell_width": 4, ... }
+  "label": { "area_left": 26, "area_right": 290, "area_top": 14, "area_bottom": 194, "qr_cell_width": 5, ... }
 }
 ```
 
@@ -83,16 +83,16 @@ as the **printer** sees it, in dots (8 dots = 1 mm). Edit the `label` block in
 |---|---|---|
 | `area_left`, `area_right` | 26, 290 | printable area along the long side. On the finished label, raise both to move everything up, lower both to move it down |
 | `area_top`, `area_bottom` | 14, 194 | printable area along the short side. On the finished label, raise both to move everything right, lower both to move it left |
-| `gap` | 12 | space between the QR and the text |
-| `qr_cell_width` | 4 | size of one QR module. At 4 the QR is ~132 dots (16.5 mm) |
-| `qr_ecc` | L | error correction L/M/Q/H. Higher = larger QR |
+| `gap` | 10 | space between the QR and the text |
+| `qr_cell_width` | 5 | largest size of one QR square. At 5 the QR is ~165 dots (20.6 mm); it drops to 4 when a long name needs the room |
+| `qr_ecc` | Q | least damage protection: L 7%, M 15%, Q 25%, H 30%. Do not use L: small print flaws made those labels unreadable |
 | `code_size`, `code_min_size` | 16, 12 | largest and smallest part number text, in dots |
 | `name_size`, `name_min_size` | 22, 15 | largest and smallest part name text, in dots |
 | `name_lines` | 3 | most lines a part name may use |
 | `font_file` | Arial Bold | any Windows .ttf font |
 | `direction` | 1 | 0 or 1: flips the print 180° |
 | `tear_off` | false | `true` makes the printer feed to the tear edge after each job. On our printer that wastes one blank label per print |
-| `speed`, `density` | 4, 8 | print speed (ips) and darkness 0-15. Raise density if print is faint |
+| `speed`, `density` | 3, 10 | print speed (ips) and darkness 0-15. Raise density if print is faint |
 
 - Part names wrap and shrink to fit; names that still do not fit end with "...".
 - Upside down → change `direction`.
@@ -103,8 +103,8 @@ as the **printer** sees it, in dots (8 dots = 1 mm). Edit the `label` block in
   (or `python test_print.py --calibrate`). It feeds a few blank labels and remembers the
   result. Do this again after changing to a different label roll.
 
-`python test_print.py --dry-run` shows the TSPL. The text is sent as `BITMAP` images so it
-can be centred exactly; the QR is a normal `QRCODE` command.
+`python test_print.py --dry-run` shows the TSPL. The text and the QR are sent as
+`BITMAP` images so they can be placed exactly.
 
 ## 4. Start automatically
 
@@ -144,9 +144,9 @@ On a Windows PC with Python 3.10+:
 .\build.bat
 ```
 
-It makes a `.venv`, installs `pywin32`, `pillow` and `pyinstaller`, and writes
+It makes a `.venv`, installs `pywin32`, `pillow`, `segno` and `pyinstaller`, and writes
 `dist\cmms-label-service.exe`, `dist\test-print.exe` and `dist\config.json`.
-To run from source instead: `pip install pywin32 pillow` then `python label_service.py`.
+To run from source instead: `pip install pywin32 pillow segno` then `python label_service.py`.
 
 ## HTTP API
 
@@ -184,4 +184,4 @@ Site settings → Local network access → Allow.
   ribbon missing, ribbon wound the wrong way (ink side must face the label), wrong
   ribbon type for the labels, or the head not closed/latched. The label still feeds,
   which shows the data arrived.
-- **Faint print** → raise `density` (try 10-12) or lower `speed`.
+- **Faint print** → raise `density` (try 12) or lower `speed`.

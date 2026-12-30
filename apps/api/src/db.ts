@@ -3119,12 +3119,12 @@ function normalizeSpareQrValue(value: string) {
   try {
     const url = new URL(query, "https://cmms.local");
     const segments = url.pathname.split("/").filter(Boolean);
-    const spareIndex = segments.indexOf("spare-parts");
+    const spareIndex = segments.findIndex((segment) => segment.toLowerCase() === "spare-parts");
     if (spareIndex === -1) {
       return query;
     }
 
-    if (segments[spareIndex + 1] === "issue" && segments[spareIndex + 2]) {
+    if (segments[spareIndex + 1]?.toLowerCase() === "issue" && segments[spareIndex + 2]) {
       return decodeURIComponent(segments[spareIndex + 2]);
     }
 

@@ -3,7 +3,7 @@
   "host": "127.0.0.1",
   "port": 9123,
   "allowed_origin": "https://cmms.sugidigital.org",
-  "url_template": "https://cmms.sugidigital.org/spare-parts/issue/{PART_CODE}",
+  "url_template": "HTTPS://CMMS.SUGIDIGITAL.ORG/SPARE-PARTS/ISSUE/{PART_CODE}",
   "print_token": "",
   "log_file": "label_service.log",
   "label": {
@@ -16,16 +16,16 @@
     "area_right": 290,
     "area_top": 14,
     "area_bottom": 194,
-    "gap": 12,
-    "qr_ecc": "L",
-    "qr_cell_width": 4,
+    "gap": 10,
+    "qr_ecc": "Q",
+    "qr_cell_width": 5,
     "font_file": "C:/Windows/Fonts/arialbd.ttf",
     "code_size": 16,
     "code_min_size": 12,
     "name_size": 22,
     "name_min_size": 15,
     "name_lines": 3,
-    "speed": 4,
-    "density": 8
+    "speed": 3,
+    "density": 10
   }
 }
