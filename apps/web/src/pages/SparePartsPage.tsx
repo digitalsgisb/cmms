@@ -385,7 +385,12 @@ export function SparePartsPage() {
     setLabelBusy(true);
     showIssueFeedback({ state: "loading", title: "Printing labels", detail: `Sending ${plural(total, "label", "labels")} to the label printer.` });
     try {
-      const printed = await printLabels(codes.map((part_code) => ({ part_code, qty })));
+      const printed = await printLabels(codes.map((part_code) => {
+        const part = detail?.itemNo === part_code ? detail : parts.find((item) => item.itemNo === part_code);
+        const name = part ? partName(part) : "";
+        // partName falls back to the item number, which is already on the label.
+        return { part_code, part_name: name === part_code ? "" : name.slice(0, 200), qty };
+      }));
       showIssueFeedback({ state: "success", title: "Sent to printer", detail: codes.length === 1 ? `${plural(printed, "label", "labels")} for ${codes[0]}.` : `${plural(printed, "label", "labels")} for ${plural(codes.length, "part", "parts")}.` });
       return true;
     } catch (printError) {

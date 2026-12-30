@@ -32,7 +32,7 @@ labels. It listens on `127.0.0.1:9123` only, so nothing on the network can reach
   "url_template": "https://cmms.sugidigital.org/spare-parts/issue/{PART_CODE}",
   "print_token": "",
   "log_file": "label_service.log",
-  "label": { "qr_x": 10, "qr_y": 10, "qr_cell_width": 4, "text_x": 10, "text_y": 150, ... }
+  "label": { "center_x": 158, "top": 12, "bottom": 194, "qr_cell_width": 4, "code_size": 16, "name_size": 20, ... }
 }
 ```
 
@@ -63,6 +63,7 @@ prints one label for `S-ME-RF-GENL-B004` straight to the printer. Other forms:
 
 ```powershell
 .\test-print.exe S-ME-PU-XXXX-A001 2
+.\test-print.exe --name="BEARING 6204"
 .\test-print.exe --dry-run
 .\test-print.exe --via-service
 ```
@@ -72,40 +73,34 @@ prints one label for `S-ME-RF-GENL-B004` straight to the printer. Other forms:
 
 ## Adjusting the QR and text position
 
-Positions are in dots (8 dots = 1 mm), measured from the top-left corner of the label
-as it comes out of the printer. Edit the `label` block in `config.json`:
+Every label has the part number on top, the QR code in the middle and the part name at
+the bottom, all centred. Positions are in dots (8 dots = 1 mm) from the top-left corner.
+Edit the `label` block in `config.json`, then restart the service:
 
 | key | default | meaning |
 |---|---|---|
-| `qr_x`, `qr_y` | 10, 10 | top-left of the QR code |
-| `qr_cell_width` | 4 | size of one QR module. At 4 the QR is ~132 dots (16.5 mm) for these links; 5 makes it ~165 dots (20.6 mm) |
+| `center_x` | 158 | centre line of the label. Raise to move everything right, lower to move left |
+| `top` | 12 | top of the part number |
+| `bottom` | 194 | bottom of the part name. Raise `top` and `bottom` together to move everything down |
+| `text_width` | 256 | widest the text may be |
+| `gap` | 7 | smallest space between the QR and the text |
+| `qr_cell_width` | 4 | size of one QR module. At 4 the QR is ~132 dots (16.5 mm) |
 | `qr_ecc` | L | error correction L/M/Q/H. Higher = larger QR |
-| `text_x`, `text_y` | 10, 150 | top-left of the part code text |
-| `text_font` | "2" | TSC built-in font: "1" 8x12, "2" 12x20, "3" 16x24, "4" 24x32 dots |
-| `text_x_mul`, `text_y_mul` | 1, 1 | text stretch |
+| `code_size`, `name_size` | 16, 20 | largest text size, in dots |
+| `name_min_size` | 15 | smallest size for a one-line part name |
+| `font_file` | Arial Bold | any Windows .ttf font |
 | `direction` | 1 | 0 or 1: flips the print 180° |
 | `speed`, `density` | 4, 8 | print speed (ips) and darkness 0-15. Raise density if print is faint |
 
-- Everything shifted the same way → move `qr_x`/`text_x` or `qr_y`/`text_y` together.
+- Part names shrink to fit one line. Longer names wrap to two lines and the QR gets one
+  size smaller to make room; names too long for two lines end with "...".
 - Upside down → change `direction`.
 - Labels skip or print across the gap → run the printer's **gap calibration**
   (hold the FEED button with power on until the light flashes, or use the TSC
   Diagnostic Tool → Calibrate Sensor), and check `gap_mm` is 3.
 
-The TSPL sent for each label:
-
-```
-SIZE 40 mm,25 mm
-GAP 3 mm,0 mm
-SPEED 4
-DENSITY 8
-DIRECTION 1
-REFERENCE 0,0
-CLS
-QRCODE 10,10,L,4,A,0,"https://cmms.sugidigital.org/spare-parts/issue/S-ME-RF-GENL-B004"
-TEXT 10,150,"2",0,1,1,"S-ME-RF-GENL-B004"
-PRINT 1,1
-```
+`python test_print.py --dry-run` shows the TSPL. The text is sent as `BITMAP` images so it
+can be centred exactly; the QR is a normal `QRCODE` command.
 
 ## 4. Start automatically
 
@@ -145,21 +140,22 @@ On a Windows PC with Python 3.10+:
 .\build.bat
 ```
 
-It makes a `.venv`, installs `pywin32` and `pyinstaller`, and writes
+It makes a `.venv`, installs `pywin32`, `pillow` and `pyinstaller`, and writes
 `dist\cmms-label-service.exe`, `dist\test-print.exe` and `dist\config.json`.
-To run from source instead: `pip install pywin32` then `python label_service.py`.
+To run from source instead: `pip install pywin32 pillow` then `python label_service.py`.
 
 ## HTTP API
 
-- `GET /health` → `{"ok": true, "printer": "<name>", "online": true|false, "version": "1.0.0"}`
+- `GET /health` → `{"ok": true, "printer": "<name>", "online": true|false, "version": "1.1.0"}`
 - `POST /print` with JSON
   - `{"part_code": "S-ME-RF-GENL-B004", "qty": 1}`
+  - optional `"part_name"`, printed under the QR (cut at 200 characters)
   - optional `"url"` to replace the default QR link
   - or a batch: `{"items": [{"part_code": "...", "qty": 2}, ...]}` (max 200 items)
   - → `{"ok": true, "printed": 3, "items": 2}` or `{"ok": false, "error": "..."}`
 
-Rules: `part_code` must match `^[A-Z0-9-]{1,40}$`, `qty` is 1-100, and no value may
-contain double quotes or newlines (they would break TSPL). Bad input gets HTTP 400,
+Rules: `part_code` must match `^[A-Z0-9-]{1,40}$`, `qty` is 1-100, and `part_code` and
+`url` may not contain double quotes or newlines (they would break TSPL). Bad input gets HTTP 400,
 a wrong token 401, a printer failure 500.
 
 Only the origin `https://cmms.sugidigital.org` is allowed by CORS. Requests from any

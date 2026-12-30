@@ -8,7 +8,7 @@ export const LABEL_MAX_QTY = 100;
 const TOKEN_KEY = "cmms.labelPrintToken";
 const PART_CODE = /^[A-Z0-9-]{1,40}$/;
 
-export type LabelItem = { part_code: string; qty: number };
+export type LabelItem = { part_code: string; part_name?: string; qty: number };
 export type LabelHealth = { ok: boolean; printer: string; online: boolean };
 
 export class LabelServiceUnreachable extends Error {

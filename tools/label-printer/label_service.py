@@ -6,6 +6,7 @@ from the browser to print spare-part QR labels as raw TSPL.
 Endpoints
   GET  /health -> {"ok": true, "printer": "<name>", "online": true|false}
   POST /print  -> {"part_code": "S-ME-RF-GENL-B004", "qty": 1}
+                  optional "part_name" printed under the QR,
                   optional "url" to override the QR link,
                   optional "items": [{"part_code": ..., "qty": ..., "url": ...}, ...] for a batch
 """
@@ -23,13 +24,16 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from PIL import Image, ImageChops, ImageDraw, ImageFont
+
 APP_NAME = "CMMS Label Service"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 PART_CODE_RE = re.compile(r"^[A-Z0-9\-]{1,40}$")
 MAX_QTY = 100
 MAX_ITEMS = 200
-MAX_BODY_BYTES = 64 * 1024
+MAX_NAME = 200
+MAX_BODY_BYTES = 256 * 1024
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "printer_name": "TSC TTP-244 Pro",
@@ -44,15 +48,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "height_mm": 25,
         "gap_mm": 3,
         "direction": 1,
-        "qr_x": 10,
-        "qr_y": 10,
+        "center_x": 158,
+        "top": 12,
+        "bottom": 194,
+        "text_width": 256,
+        "gap": 7,
         "qr_ecc": "L",
         "qr_cell_width": 4,
-        "text_x": 10,
-        "text_y": 150,
-        "text_font": "2",
-        "text_x_mul": 1,
-        "text_y_mul": 1,
+        "font_file": "C:/Windows/Fonts/arialbd.ttf",
+        "code_size": 16,
+        "name_size": 20,
+        "name_min_size": 15,
         "speed": 4,
         "density": 8,
     },
@@ -116,7 +122,12 @@ def validate_item(raw: Any, config: dict[str, Any]) -> dict[str, Any]:
             raise JobError("url must start with http:// or https://")
     else:
         url = config["url_template"].replace("{PART_CODE}", part_code)
-    return {"part_code": part_code, "qty": qty, "url": url}
+    # Drawn as pixels, so quotes are safe here. Collapse whitespace and drop control characters.
+    part_name = raw.get("part_name") or ""
+    if not isinstance(part_name, str):
+        raise JobError("part_name must be a string")
+    part_name = "".join(ch for ch in " ".join(part_name.split()) if ch.isprintable())[:MAX_NAME]
+    return {"part_code": part_code, "part_name": part_name, "qty": qty, "url": url}
 
 
 def parse_job(body: Any, config: dict[str, Any]) -> list[dict[str, Any]]:
@@ -135,8 +146,109 @@ def parse_job(body: Any, config: dict[str, Any]) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------- TSPL
 
 
-def build_tspl(item: dict[str, Any], label: dict[str, Any]) -> str:
-    lines = [
+# Bytes a QR code holds in byte mode, for versions 1, 2, 3... (4 more modules each).
+_QR_CAPACITY = {
+    "L": (17, 32, 53, 78, 106, 134, 154, 192, 230, 271),
+    "M": (14, 26, 42, 62, 84, 106, 122, 152, 180, 213),
+    "Q": (11, 20, 32, 46, 60, 74, 86, 108, 130, 151),
+    "H": (7, 14, 24, 34, 44, 58, 64, 84, 98, 119),
+}
+
+
+def qr_modules(url: str, ecc: str) -> int:
+    """Width of the QR code in modules, needed to centre it."""
+    for version, capacity in enumerate(_QR_CAPACITY[ecc], start=1):
+        if len(url) <= capacity:
+            return 17 + 4 * version
+    raise JobError("url is too long for a QR code on this label")
+
+
+def _font(label: dict[str, Any], size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(label["font_file"], size)
+
+
+def _fit_line(text: str, label: dict[str, Any], size: int, min_size: int) -> ImageFont.FreeTypeFont | None:
+    """Largest font from size down to min_size that fits text on one line."""
+    for candidate in range(size, min_size - 1, -1):
+        font = _font(label, candidate)
+        if font.getlength(text) <= label["text_width"]:
+            return font
+    return None
+
+
+def _wrap_two(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str]:
+    """Wrap to at most two lines, ending with "..." if the text is still too long."""
+
+    def split(rest: str) -> tuple[str, str]:
+        end = len(rest)
+        while end > 1 and font.getlength(rest[:end]) > width:
+            end -= 1
+        if end < len(rest) and rest[end] != " ":
+            space = rest.rfind(" ", 0, end)
+            end = space if space > 0 else end
+        return rest[:end].rstrip(), rest[end:].lstrip()
+
+    first, rest = split(text)
+    if not rest:
+        return [first]
+    if font.getlength(rest) > width:
+        while rest and font.getlength(rest + "...") > width:
+            rest = rest[:-1]
+        rest = rest.rstrip() + "..."
+    return [first, rest]
+
+
+def _text_image(lines: list[str], font: ImageFont.FreeTypeFont) -> Image.Image:
+    """Centred black-on-white 1-bit text, cropped to the ink height."""
+    line_height = font.size + 1
+    width = max(8, max(int(font.getlength(line)) + 2 for line in lines))
+    width += -width % 8  # BITMAP needs whole bytes per row
+    image = Image.new("1", (width, line_height * (len(lines) + 1)), 1)
+    draw = ImageDraw.Draw(image)
+    draw.fontmode = "1"  # no anti-aliasing: thermal dots are on or off
+    for index, line in enumerate(lines):
+        draw.text(((width - font.getlength(line)) / 2, index * line_height), line, font=font, fill=0)
+    ink = ImageChops.invert(image.convert("L")).getbbox()
+    return image.crop((0, ink[1], width, ink[3])) if ink else image
+
+
+def _bitmap(image: Image.Image, center_x: int, y: int) -> bytes:
+    x = max(0, center_x - image.width // 2)
+    header = f"BITMAP {x},{y},{image.width // 8},{image.height},0,"
+    return header.encode("ascii") + image.tobytes() + b"\r\n"
+
+
+def build_tspl(item: dict[str, Any], label: dict[str, Any]) -> bytes:
+    """Part number on top, QR in the middle, part name at the bottom, all centred.
+
+    The text is sent as a bitmap: it can then be centred and shrunk exactly, and
+    characters such as double quotes in a part name never reach the TSPL parser.
+    """
+    code_font = _fit_line(item["part_code"], label, label["code_size"], 6) or _font(label, 6)
+    code = _text_image([item["part_code"]], code_font)
+
+    cell = label["qr_cell_width"]
+    name = None
+    if item["part_name"]:
+        name_font = _fit_line(item["part_name"], label, label["name_size"], label["name_min_size"])
+        if name_font:
+            name = _text_image([item["part_name"]], name_font)
+        else:  # long name: two lines, and the QR shrinks below to make room
+            name_font = _font(label, label["name_min_size"] + 1)
+            name = _text_image(_wrap_two(item["part_name"], name_font, label["text_width"]), name_font)
+
+    qr_top = label["top"] + code.height + label["gap"]
+    qr_bottom = label["bottom"] - (name.height + label["gap"] if name else 0)
+    modules = qr_modules(item["url"], label["qr_ecc"])
+    while cell > 2 and modules * cell > qr_bottom - qr_top:
+        cell -= 1
+    qr_size = modules * cell
+    if qr_size > qr_bottom - qr_top:
+        raise JobError("url is too long for a QR code on this label")
+    qr_x = label["center_x"] - qr_size // 2
+    qr_y = qr_top + (qr_bottom - qr_top - qr_size) // 2
+
+    head = [
         f"SIZE {label['width_mm']} mm,{label['height_mm']} mm",
         f"GAP {label['gap_mm']} mm,0 mm",
         f"SPEED {label['speed']}",
@@ -144,15 +256,17 @@ def build_tspl(item: dict[str, Any], label: dict[str, Any]) -> str:
         f"DIRECTION {label['direction']}",
         "REFERENCE 0,0",
         "CLS",
-        f'QRCODE {label["qr_x"]},{label["qr_y"]},{label["qr_ecc"]},{label["qr_cell_width"]},A,0,"{item["url"]}"',
-        f'TEXT {label["text_x"]},{label["text_y"]},"{label["text_font"]}",0,{label["text_x_mul"]},{label["text_y_mul"]},"{item["part_code"]}"',
-        f"PRINT {item['qty']},1",
+        f'QRCODE {qr_x},{qr_y},{label["qr_ecc"]},{cell},A,0,"{item["url"]}"',
     ]
-    return "\r\n".join(lines) + "\r\n"
+    data = ("\r\n".join(head) + "\r\n").encode("ascii")
+    data += _bitmap(code, label["center_x"], label["top"])
+    if name:
+        data += _bitmap(name, label["center_x"], label["bottom"] - name.height)
+    return data + f"PRINT {item['qty']},1\r\n".encode("ascii")
 
 
 def build_job_tspl(items: list[dict[str, Any]], label: dict[str, Any]) -> bytes:
-    return "".join(build_tspl(item, label) for item in items).encode("ascii")
+    return b"".join(build_tspl(item, label) for item in items)
 
 
 # ---------------------------------------------------------------- printer
@@ -303,7 +417,15 @@ def make_handler(config: dict[str, Any], log: logging.Logger):
             summary = ", ".join(f"{item['part_code']} x{item['qty']}" for item in items)
             labels = sum(item["qty"] for item in items)
             try:
-                send_raw(config["printer_name"], build_job_tspl(items, config["label"]))
+                data = build_job_tspl(items, config["label"])
+            except JobError as error:
+                log.info("print rejected [%s]: %s", summary, error)
+                return self._json(400, {"ok": False, "error": str(error)})
+            except Exception as error:  # e.g. font_file missing
+                log.error("label layout FAILED [%s]: %s", summary, error)
+                return self._json(500, {"ok": False, "error": f"label layout error: {error}"})
+            try:
+                send_raw(config["printer_name"], data)
             except Exception as error:  # pywin32 raises pywintypes.error
                 log.error("print FAILED [%s]: %s", summary, error)
                 return self._json(500, {"ok": False, "error": f"printer error: {error}"})
